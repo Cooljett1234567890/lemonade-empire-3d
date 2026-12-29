@@ -46,12 +46,14 @@
     };
 
     function startSqueeze(pressTier) {
+      if (active !== null) return false;
       active = "squeeze";
       squeeze.phase = 0.12;
       squeeze.speed = 1.25 + (pressTier || 0) * 0.16;
       squeeze.hits = 0;
       squeeze.lastResult = "";
       squeeze.flashTimer = 0;
+      return true;
     }
 
     function triggerSqueezeBeat() {
@@ -69,7 +71,7 @@
     }
 
     function startPour(pourTimeSec) {
-      if (active === "bolt") return false;
+      if (active !== null) return false;
       active = "pour";
       pour.fill = 0;
       pour.holding = true;
@@ -92,6 +94,7 @@
     }
 
     function startBolt(task) {
+      if (active !== null) return false;
       active = "bolt";
       bolt.lastAngle = null;
       bolt.wheelAngle = 0;
@@ -99,6 +102,7 @@
       bolt.boltsDone = task.boltsDone;
       bolt.boltsNeeded = task.boltsNeeded;
       bolt.boltProgress = task.boltProgress;
+      return true;
     }
 
     function feedBoltPointer(dxFromCenter, dyFromCenter) {
@@ -174,4 +178,7 @@
   }
 
   LE.createMinigames = createMinigames;
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { createMinigames: createMinigames };
+  }
 })(typeof window !== "undefined" ? window : globalThis);

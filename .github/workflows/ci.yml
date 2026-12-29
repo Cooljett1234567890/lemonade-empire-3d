@@ -21,7 +21,7 @@ jobs:
 
       - name: Syntax check all engine & pack scripts
         run: |
-          for f in engine/*.js packs/lemonade-era1/*.js; do
+          for f in engine/*.js packs/*/*.js; do
             echo "Checking $f"
             node --check "$f"
           done
@@ -63,9 +63,13 @@ jobs:
             if (!ok.ok) throw new Error(ok.reason);
             await page.keyboard.press("KeyB");
             await page.waitForTimeout(300);
+            const shopVisible = await page.evaluate(() => !document.getElementById("shop-drawer").classList.contains("hidden"));
+            if (!shopVisible) throw new Error("Shop drawer failed to open on KeyB");
             await page.screenshot({ path: "era1-shop-smoke.png" });
             await page.keyboard.press("Escape");
             await page.waitForTimeout(300);
+            const shopClosed = await page.evaluate(() => document.getElementById("shop-drawer").classList.contains("hidden"));
+            if (!shopClosed) throw new Error("Shop drawer failed to close on Escape");
             await page.screenshot({ path: "era1-live-smoke.png" });
             await browser.close();
             if (errors.length > 0) {

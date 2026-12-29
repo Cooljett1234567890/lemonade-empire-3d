@@ -425,6 +425,9 @@
   };
 
   root.LE_PACKS.lemonadeEra1Content = content;
+  if (root.LE_PACKS.lemonadeEra1) {
+    root.LE_PACKS.lemonadeEra1.content = content;
+  }
 
   if (typeof module !== "undefined" && module.exports) {
     module.exports = content;

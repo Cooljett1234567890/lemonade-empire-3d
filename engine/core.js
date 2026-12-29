@@ -117,9 +117,15 @@
     if (!pack.title || typeof pack.title !== "string") errors.push("Missing pack.title");
     if (typeof pack.era !== "number") errors.push("Missing numeric pack.era");
     if (!pack.config || typeof pack.config !== "object") errors.push("Missing pack.config");
+    if (!pack.stations || typeof pack.stations !== "object") errors.push("Missing pack.stations");
     if (!pack.upgrades || typeof pack.upgrades !== "object") errors.push("Missing pack.upgrades");
     if (!Array.isArray(pack.upgradeOrder) || pack.upgradeOrder.length === 0) {
       errors.push("Missing pack.upgradeOrder");
+    }
+    if (!Array.isArray(pack.twists) || pack.twists.length === 0) errors.push("Missing pack.twists");
+    if (!Array.isArray(pack.crew)) errors.push("Missing pack.crew");
+    if (!pack.customers || typeof pack.customers !== "object" || Object.keys(pack.customers).length === 0) {
+      errors.push("Missing pack.customers");
     }
     if (!Array.isArray(pack.prestigeRanks) || pack.prestigeRanks.length === 0) {
       errors.push("Missing pack.prestigeRanks");
@@ -179,7 +185,7 @@
       if (!paused) {
         acc += rawDt * speed;
         var steps = 0;
-        var maxSteps = 8;
+        var maxSteps = Math.max(8, Math.ceil(speed * 8));
         while (acc >= fixedDt && steps < maxSteps) {
           onStep(fixedDt);
           acc -= fixedDt;

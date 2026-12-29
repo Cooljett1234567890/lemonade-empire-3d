@@ -691,54 +691,57 @@
     chadGroup.add(chadChar);
     worldGroup.add(chadGroup);
 
-    /* ---- 7. Stylized Person Factory (Player, Customers, Crew) ---- */
+    /* ---- 7. Stylized Person Factory (Shared Geometries & Cached Materials — Zero GPU Leaks!) ---- */
+    var sharedPersonGeos = {
+      body: new THREE.CapsuleGeometry(0.28, 0.52, 6, 10),
+      head: new THREE.SphereGeometry(0.27, 12, 10),
+      hat: new THREE.CylinderGeometry(0.26, 0.3, 0.14, 12),
+      brim: new THREE.BoxGeometry(0.32, 0.05, 0.24),
+      eye: new THREE.SphereGeometry(0.04, 6, 6),
+      cup: new THREE.CylinderGeometry(0.08, 0.06, 0.2, 8)
+    };
+    var sharedSkinMat = new THREE.MeshStandardMaterial({ color: 0xffd5b0, roughness: 0.6 });
+    var sharedEyeMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+    var sharedCupMat = new THREE.MeshStandardMaterial({ color: 0xffe84d, emissive: 0xd99b00, emissiveIntensity: 0.15 });
+    var colorMatCache = Object.create(null);
+
+    function getCachedClothMat(hex, roughness) {
+      var key = String(hex) + "_" + String(roughness);
+      if (!colorMatCache[key]) {
+        colorMatCache[key] = new THREE.MeshStandardMaterial({ color: hex, roughness: roughness });
+      }
+      return colorMatCache[key];
+    }
+
     function buildStylizedPerson(shirtHex, hatHex) {
       var g = new THREE.Group();
-      var body = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.28, 0.52, 6, 10),
-        new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.65 })
-      );
+      var body = new THREE.Mesh(sharedPersonGeos.body, getCachedClothMat(shirtHex, 0.65));
       body.position.y = 0.66;
       body.castShadow = true;
       g.add(body);
 
-      var head = new THREE.Mesh(
-        new THREE.SphereGeometry(0.27, 12, 10),
-        new THREE.MeshStandardMaterial({ color: 0xffd5b0, roughness: 0.6 })
-      );
+      var head = new THREE.Mesh(sharedPersonGeos.head, sharedSkinMat);
       head.position.y = 1.32;
       head.castShadow = true;
       g.add(head);
 
-      var hat = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.26, 0.3, 0.14, 12),
-        new THREE.MeshStandardMaterial({ color: hatHex, roughness: 0.5 })
-      );
+      var hatMat = getCachedClothMat(hatHex, 0.5);
+      var hat = new THREE.Mesh(sharedPersonGeos.hat, hatMat);
       hat.position.y = 1.54;
       hat.castShadow = true;
       g.add(hat);
 
-      // Visor brim
-      var brim = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 0.05, 0.24),
-        new THREE.MeshStandardMaterial({ color: hatHex, roughness: 0.5 })
-      );
+      var brim = new THREE.Mesh(sharedPersonGeos.brim, hatMat);
       brim.position.set(0, 1.5, 0.22);
       g.add(brim);
 
-      // Expressive Eyes (swap scale/color on reaction!)
-      var eyeMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
-      var eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), eyeMat);
+      var eyeL = new THREE.Mesh(sharedPersonGeos.eye, sharedEyeMat);
       eyeL.position.set(-0.09, 1.34, 0.24);
-      var eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), eyeMat);
+      var eyeR = new THREE.Mesh(sharedPersonGeos.eye, sharedEyeMat);
       eyeR.position.set(0.09, 1.34, 0.24);
       g.add(eyeL, eyeR);
 
-      // Held cup (shown after buying)
-      var cup = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.08, 0.06, 0.2, 8),
-        new THREE.MeshStandardMaterial({ color: 0xffe84d, emissive: 0xd99b00, emissiveIntensity: 0.15 })
-      );
+      var cup = new THREE.Mesh(sharedPersonGeos.cup, sharedCupMat);
       cup.position.set(0.34, 0.85, 0.24);
       cup.visible = false;
       g.add(cup);
@@ -802,7 +805,7 @@
     var waspMeshes = Object.create(null);
     var crewMeshes = Object.create(null);
 
-    // Pre-create Crew meshes (shown when hired)
+    // Pre-create Crew meshes (added to clickables ONLY once hired so invisible crew never intercept rays!)
     for (var c = 0; c < pack.crew.length; c++) {
       var cm = pack.crew[c];
       var cMesh = buildStylizedPerson(new THREE.Color(cm.color).getHex(), 0xffffff);
@@ -810,32 +813,36 @@
       cMesh.visible = false;
       cMesh.userData.interactType = "crew";
       cMesh.userData.crewId = cm.id;
+      cMesh.userData.inClickables = false;
       worldGroup.add(cMesh);
-      clickables.push(cMesh);
       crewMeshes[cm.id] = cMesh;
     }
 
     var waspBodyMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xaa6600, emissiveIntensity: 0.35 });
     var waspStripeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
     var waspWingMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, side: THREE.DoubleSide });
+    var waspHitMat = new THREE.MeshBasicMaterial({ visible: false });
+    var sharedWaspGeos = {
+      body: new THREE.SphereGeometry(0.16, 8, 8),
+      stripe: new THREE.CylinderGeometry(0.14, 0.14, 0.1, 8),
+      wing: new THREE.PlaneGeometry(0.28, 0.14),
+      hit: new THREE.SphereGeometry(1.05, 8, 6)
+    };
+    var sharedCurbBoxGeo = new THREE.BoxGeometry(0.75, 0.62, 0.75);
 
     function createWaspMesh(waspId) {
       var g = new THREE.Group();
-      var b1 = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), waspBodyMat);
+      var b1 = new THREE.Mesh(sharedWaspGeos.body, waspBodyMat);
       b1.scale.set(1.3, 0.9, 0.9);
-      var b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.1, 8), waspStripeMat);
+      var b2 = new THREE.Mesh(sharedWaspGeos.stripe, waspStripeMat);
       b2.rotation.z = Math.PI / 2;
-      var wingL = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.14), waspWingMat);
+      var wingL = new THREE.Mesh(sharedWaspGeos.wing, waspWingMat);
       wingL.position.set(0, 0.15, 0.14);
       wingL.rotation.x = 0.7;
-      var wingR = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.14), waspWingMat);
+      var wingR = new THREE.Mesh(sharedWaspGeos.wing, waspWingMat);
       wingR.position.set(0, 0.15, -0.14);
       wingR.rotation.x = -0.7;
-      // Generous invisible hitbox so swatting feels snappy & joyful!
-      var hit = new THREE.Mesh(
-        new THREE.SphereGeometry(1.05, 8, 6),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
+      var hit = new THREE.Mesh(sharedWaspGeos.hit, waspHitMat);
       g.add(b1, b2, wingL, wingR, hit);
       g.userData = { interactType: "wasp", waspId: waspId, wingL: wingL, wingR: wingR };
       return g;
@@ -882,7 +889,9 @@
       upgradeSlotRing.scale.setScalar(state.carryingBox ? (1.05 + 0.1 * Math.sin(elapsed * 7)) : 1.0);
 
       // Pitcher liquid level, slosh wobble, sour tint, & shrinking 3D ice cubes
-      var cap = pack.upgrades.pour.tiers[state.upgrades.pour || 0].pitcherCap;
+      var pourTiers = pack.upgrades.pour.tiers;
+      var pourIdx = Math.max(0, Math.min(pourTiers.length - 1, Math.floor(state.upgrades.pour || 0)));
+      var cap = pourTiers[pourIdx].pitcherCap;
       var fillFrac = Math.max(0.02, Math.min(1, state.pitcherCups / Math.max(1, cap)));
       pitcherLiquid.visible = state.pitcherCups > 0.05;
       pitcherLiquid.scale.y = fillFrac;
@@ -979,7 +988,7 @@
         activeBoxes[bx.id] = true;
         var bm = curbBoxMeshes[bx.id];
         if (!bm) {
-          bm = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.62, 0.75), boxMat);
+          bm = new THREE.Mesh(sharedCurbBoxGeo, boxMat);
           bm.castShadow = true;
           bm.userData = { interactType: "curbBox", boxId: bx.id };
           worldGroup.add(bm);
@@ -1078,12 +1087,20 @@
         }
       }
 
-      // Sync Crew Helpers
+      // Sync Crew Helpers (register in clickables ONLY when hired!)
       for (var cr = 0; cr < pack.crew.length; cr++) {
         var cdef = pack.crew[cr];
         var cslot = state.crew[cdef.id];
         var cmesh = crewMeshes[cdef.id];
         cmesh.visible = !!cslot.hired;
+        if (cslot.hired && !cmesh.userData.inClickables) {
+          cmesh.userData.inClickables = true;
+          clickables.push(cmesh);
+        } else if (!cslot.hired && cmesh.userData.inClickables) {
+          cmesh.userData.inClickables = false;
+          var cidx = clickables.indexOf(cmesh);
+          if (cidx >= 0) clickables.splice(cidx, 1);
+        }
         if (cslot.hired) {
           var tired = cslot.energy <= 0;
           cmesh.position.y = tired ? 0 : Math.abs(Math.sin(elapsed * 5 + cr)) * 0.08;
@@ -1105,4 +1122,7 @@
   }
 
   PACKS.createEra1World = createEra1World;
+  if (PACKS.lemonadeEra1) {
+    PACKS.lemonadeEra1.createWorld = createEra1World;
+  }
 })(typeof window !== "undefined" ? window : globalThis);

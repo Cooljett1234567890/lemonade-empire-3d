@@ -436,8 +436,8 @@
       if (state.iceRefillCooldown > 0) return { ok: false, reason: "cooldown" };
       var coldTier = state.upgrades.cold || 0;
       var cost = coldTier >= 3 ? 0 : (cfg.iceRefillCost || 1.5);
-      if (cost > 0 && state.cash >= cost) {
-        spendCash(cost);
+      if (cost > 0 && !spendCash(cost)) {
+        return { ok: false, reason: "insufficient_funds", cost: cost };
       }
       state.pitcherIce = state.iceSetting;
       state.iceRefillCooldown = cfg.iceRefillCooldownSec || 6.0;
@@ -744,6 +744,35 @@
       bus.emit("showdown:start", { duration: cfg.showdownDurationSec });
     }
 
+    function resetDailyTransientState(clearCustomers) {
+      if (state.activeBoltTask && state.activeBoltTask.box) {
+        state.curbBoxes.unshift(state.activeBoltTask.box);
+        state.activeBoltTask = null;
+      }
+      state.standClosedReason = null;
+      state.standClosedTimer = 0;
+      state.combo = 0;
+      state.rushTimer = 0;
+      state.sourCupsLeft = 0;
+      state.flyersOnSign = 0;
+      state.criticPenaltyTimer = 0;
+      state.criticBuffTimer = 0;
+      state.chadCupsToday = 0;
+      state.playerCupsToday = 0;
+      state.dailyStats = { earned: 0, cups: 0, tips: 0, defects: 0 };
+      if (clearCustomers) {
+        state.customers = [];
+        state.wasps = [];
+      }
+      for (var i = 0; i < pack.crew.length; i++) {
+        var cm = pack.crew[i];
+        if (state.crew[cm.id].hired) {
+          state.crew[cm.id].energy = cm.energyMax;
+          state.crew[cm.id].tiredWarned = false;
+        }
+      }
+    }
+
     /* ---- Risk Trigger: "Call It Early" (Dusk Sleep -> Heatwave Morning) ---- */
     function callItEarly(opts) {
       var allowAnytime = opts && opts.force;
@@ -762,11 +791,7 @@
       state.day++;
       state.dayTime = 0;
       state.phase = "morning";
-      state.customers = [];
-      state.wasps = [];
-      state.chadCupsToday = 0;
-      state.playerCupsToday = 0;
-      state.dailyStats = { earned: 0, cups: 0, tips: 0, defects: 0 };
+      resetDailyTransientState(true);
 
       // Overnight downside: leftover pitcher ice melts unless Cold Chain Tier 4 (Shave-Ice)
       var cold = getUpgradeTierDef("cold");
@@ -777,16 +802,6 @@
       // Trigger Heatwave Morning + Chad Price War!
       state.heatwaveActive = true;
       state.priceWarActive = true;
-      state.criticPenaltyTimer = 0;
-
-      // Refresh crew energy overnight
-      for (var i = 0; i < pack.crew.length; i++) {
-        var cm = pack.crew[i];
-        if (state.crew[cm.id].hired) {
-          state.crew[cm.id].energy = cm.energyMax;
-          state.crew[cm.id].tiredWarned = false;
-        }
-      }
 
       // 10s advance radio announcement style (immediate for morning start)
       emitRadio("heatwave", "HEATWAVE MORNING! 2x crowd, 1.5x pay, 3x tips — watch your ice & Chad's 50¢ Price War!");
@@ -942,17 +957,7 @@
           state.phase = "morning";
           state.heatwaveActive = false;
           state.priceWarActive = false;
-          state.chadCupsToday = 0;
-          state.playerCupsToday = 0;
-          state.dailyStats = { earned: 0, cups: 0, tips: 0, defects: 0 };
-          // Refresh hired crew overnight
-          for (var ci = 0; ci < pack.crew.length; ci++) {
-            var cdef = pack.crew[ci];
-            if (state.crew[cdef.id].hired) {
-              state.crew[cdef.id].energy = cdef.energyMax;
-              state.crew[cdef.id].tiredWarned = false;
-            }
-          }
+          resetDailyTransientState(false);
           bus.emit("day:advanced", { day: state.day, heatwave: false, calledEarly: false });
         }
       }
@@ -1000,12 +1005,14 @@
         var showMult = state.showdownActive ? 2.2 : 1.0;
         var flyerPenalty = Math.max(0.25, 1.0 - state.flyersOnSign * 0.25);
         var spawnRate = 0.19 * curb.spawnMult * phaseMult * heatMult * showMult * flyerPenalty;
-        var nextInterval = clamp(1.0 / Math.max(0.08, spawnRate), 1.4, 9.5) * rng.range(0.8, 1.2);
+        var minInterval = state.showdownActive ? 0.85 : 1.4;
+        var nextInterval = clamp(1.0 / Math.max(0.08, spawnRate), minInterval, 9.5) * rng.range(0.8, 1.2);
         state.customerSpawnTimer = nextInterval;
 
-        // First customer of Day 1 is always a friendly Jogger!
+        // First customer of Day 1 uses the first configured archetype
+        var firstArchetype = Object.keys(pack.customers)[0];
         if (state.day === 1 && state.totalCupsSold === 0 && state.customers.length === 0) {
-          spawnCustomer("jogger");
+          spawnCustomer(firstArchetype);
         } else {
           spawnCustomer();
         }
@@ -1146,7 +1153,7 @@
         bus.emit("chad:sale", { stolen: false, chadCups: state.chadCupsToday });
       }
 
-      // 10. Crew Automation (Mia auto-pour, Dex box haul & bolt, Grandpa Hal squeeze & swat)
+      // 10. Generic Crew Automation (dispatched on pack crew `behavior` so Era 2+ needs zero engine edits!)
       for (var m = 0; m < pack.crew.length; m++) {
         var def = pack.crew[m];
         var slot = state.crew[def.id];
@@ -1162,36 +1169,57 @@
         slot.actionTimer -= dt;
         if (slot.actionTimer <= 0) {
           slot.actionTimer = def.actionInterval;
-          if (def.id === "mia") {
+          var beh = def.behavior || def.id;
+          if (beh === "auto_pour" || beh === "mia") {
             if (!state.standClosedReason && state.pitcherCups >= 1 && getFrontCustomer()) {
               serveFrontCustomer(true, true);
-              bus.emit("crew:acted", { crewId: "mia", action: "pour" });
+              bus.emit("crew:acted", { crewId: def.id, action: "pour" });
             }
-          } else if (def.id === "dex") {
-            // Auto-hauls & bolts Tier 1-2 upgrades or twist boxes without closing stand!
+          } else if (beh === "auto_bolt" || beh === "dex") {
+            var maxTier = def.maxAutoBoltTier || 2;
             for (var bi = 0; bi < state.curbBoxes.length; bi++) {
               var bx = state.curbBoxes[bi];
-              if (bx.kind === "twist" || (bx.kind === "upgrade" && bx.targetTier <= 2)) {
+              if (bx.kind === "twist" || (bx.kind === "upgrade" && bx.targetTier <= maxTier)) {
                 state.curbBoxes.splice(bi, 1);
                 applyBoxEffect(bx);
-                bus.emit("crew:acted", { crewId: "dex", action: "bolt", box: bx });
+                bus.emit("crew:acted", { crewId: def.id, action: "bolt", box: bx });
                 break;
               }
             }
-          } else if (def.id === "hal") {
+          } else if (beh === "auto_squeeze_swat" || beh === "hal") {
             if (state.wasps.length > 0) {
               swatWasp(state.wasps[0].id);
-              bus.emit("crew:acted", { crewId: "hal", action: "swat" });
+              bus.emit("crew:acted", { crewId: def.id, action: "swat" });
             } else if (state.pitcherCups < getPitcherCap() * 0.75) {
               squeezeLemons(true, true);
-              bus.emit("crew:acted", { crewId: "hal", action: "squeeze" });
+              bus.emit("crew:acted", { crewId: def.id, action: "squeeze" });
             }
           }
         }
       }
     }
 
-    /* ---- Serialization (Save / Load) ---- */
+    /* ---- Serialization (Save / Load with Validation & ID Sync) ---- */
+    function extractMaxId(list, currentMax) {
+      var mx = currentMax;
+      if (!Array.isArray(list)) return mx;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && typeof list[i].id === "string") {
+          var m = list[i].id.match(/_(\d+)$/);
+          if (m) mx = Math.max(mx, parseInt(m[1], 10));
+        }
+      }
+      return mx;
+    }
+
+    function safeNum(val, fallback, lo, hi) {
+      var n = Number(val);
+      if (!isFinite(n)) return fallback;
+      if (lo !== undefined && n < lo) n = lo;
+      if (hi !== undefined && n > hi) n = hi;
+      return n;
+    }
+
     function serialize() {
       // Never lose a paid box if player saves mid-carry or mid-bolt!
       var savedCurbBoxes = state.curbBoxes.slice();
@@ -1201,6 +1229,7 @@
       return {
         packId: state.packId,
         version: state.version,
+        nextEntityId: nextEntityId,
         cash: state.cash,
         lifetimeEarned: state.lifetimeEarned,
         totalCupsSold: state.totalCupsSold,
@@ -1209,9 +1238,13 @@
         phase: state.phase,
         heatwaveActive: state.heatwaveActive,
         priceWarActive: state.priceWarActive,
+        criticPenaltyTimer: state.criticPenaltyTimer,
+        criticBuffTimer: state.criticBuffTimer,
         lemonsCarried: state.lemonsCarried,
         pitcherCups: state.pitcherCups,
         pitcherIce: state.pitcherIce,
+        sourCupsLeft: state.sourCupsLeft,
+        flyersOnSign: state.flyersOnSign,
         price: state.price,
         tartSweet: state.tartSweet,
         iceSetting: state.iceSetting,
@@ -1223,6 +1256,10 @@
         carryingBox: state.carryingBox ? Object.assign({}, state.carryingBox) : null,
         crew: state.crew,
         franchisePermitOwned: state.franchisePermitOwned,
+        showdownActive: state.showdownActive,
+        showdownTimer: state.showdownTimer,
+        showdownPlayerCups: state.showdownPlayerCups,
+        showdownChadCups: state.showdownChadCups,
         eraComplete: state.eraComplete,
         endlessMode: state.endlessMode,
         rankIndex: state.rankIndex,
@@ -1231,27 +1268,79 @@
     }
 
     function hydrate(saved) {
-      if (!saved || saved.packId !== pack.id) return false;
+      if (!saved || typeof saved !== "object" || saved.packId !== pack.id) return false;
+      if (saved.version !== undefined && saved.version !== 1) return false;
+
       var fresh = makeInitialState();
-      var keys = [
-        "cash", "lifetimeEarned", "totalCupsSold", "day", "dayTime", "phase",
-        "heatwaveActive", "priceWarActive", "lemonsCarried", "pitcherCups",
-        "pitcherIce", "price", "tartSweet", "iceSetting", "activeTwist",
-        "franchisePermitOwned", "eraComplete", "endlessMode", "rankIndex", "maxCombo"
-      ];
-      for (var i = 0; i < keys.length; i++) {
-        if (saved[keys[i]] !== undefined) fresh[keys[i]] = saved[keys[i]];
+      if (saved.upgrades && typeof saved.upgrades === "object") {
+        for (var u = 0; u < pack.upgradeOrder.length; u++) {
+          var tid = pack.upgradeOrder[u];
+          var maxLvl = pack.upgrades[tid].tiers.length - 1;
+          fresh.upgrades[tid] = Math.floor(safeNum(saved.upgrades[tid], 0, 0, maxLvl));
+        }
       }
-      if (saved.unlockedTwists) fresh.unlockedTwists = Object.assign({ none: true }, saved.unlockedTwists);
-      if (saved.upgrades) fresh.upgrades = Object.assign(fresh.upgrades, saved.upgrades);
+      var maxCap = pack.upgrades.pour.tiers[fresh.upgrades.pour].pitcherCap;
+      var maxLem = pack.upgrades.press.tiers[fresh.upgrades.press].maxLemons;
+
+      fresh.cash = safeNum(saved.cash, fresh.cash, 0, 1e9);
+      fresh.lifetimeEarned = safeNum(saved.lifetimeEarned, fresh.cash, fresh.cash, 1e9);
+      fresh.totalCupsSold = Math.floor(safeNum(saved.totalCupsSold, 0, 0, 1e8));
+      fresh.day = Math.floor(safeNum(saved.day, 1, 1, 9999));
+      fresh.dayTime = safeNum(saved.dayTime, 0, 0, cfg.dayDurationSec - 0.01);
+      fresh.phase = ["morning", "rush", "dusk"].indexOf(saved.phase) >= 0 ? saved.phase : "morning";
+      fresh.heatwaveActive = !!saved.heatwaveActive;
+      fresh.priceWarActive = !!saved.priceWarActive;
+      fresh.criticPenaltyTimer = safeNum(saved.criticPenaltyTimer, 0, 0, cfg.dayDurationSec * 2);
+      fresh.criticBuffTimer = safeNum(saved.criticBuffTimer, 0, 0, cfg.dayDurationSec * 2);
+      fresh.lemonsCarried = Math.floor(safeNum(saved.lemonsCarried, fresh.lemonsCarried, 0, maxLem));
+      fresh.pitcherCups = safeNum(saved.pitcherCups, fresh.pitcherCups, 0, maxCap);
+      fresh.pitcherIce = safeNum(saved.pitcherIce, fresh.pitcherIce, 0, 3);
+      fresh.sourCupsLeft = Math.floor(safeNum(saved.sourCupsLeft, 0, 0, 6));
+      fresh.flyersOnSign = Math.floor(safeNum(saved.flyersOnSign, 0, 0, 2));
+      fresh.price = Number(safeNum(saved.price, cfg.defaultPrice, cfg.priceMin, cfg.priceMax).toFixed(2));
+      fresh.tartSweet = Math.floor(safeNum(saved.tartSweet, cfg.defaultTartSweet, 1, 5));
+      fresh.iceSetting = Math.floor(safeNum(saved.iceSetting, cfg.defaultIceLevel, 0, 3));
+
+      if (saved.unlockedTwists && typeof saved.unlockedTwists === "object") {
+        fresh.unlockedTwists = Object.assign({ none: true }, saved.unlockedTwists);
+      }
+      if (typeof saved.activeTwist === "string" && fresh.unlockedTwists[saved.activeTwist]) {
+        fresh.activeTwist = saved.activeTwist;
+      }
+
       if (Array.isArray(saved.pendingOrders)) fresh.pendingOrders = saved.pendingOrders.slice();
       if (Array.isArray(saved.curbBoxes)) fresh.curbBoxes = saved.curbBoxes.slice();
       if (saved.carryingBox && saved.carryingBox.id) fresh.carryingBox = Object.assign({}, saved.carryingBox);
-      if (saved.crew) {
-        for (var cid in fresh.crew) {
-          if (saved.crew[cid]) fresh.crew[cid] = Object.assign(fresh.crew[cid], saved.crew[cid]);
+
+      if (saved.crew && typeof saved.crew === "object") {
+        for (var ci = 0; ci < pack.crew.length; ci++) {
+          var cm = pack.crew[ci];
+          var sc = saved.crew[cm.id];
+          if (sc && typeof sc === "object") {
+            fresh.crew[cm.id].hired = !!sc.hired;
+            fresh.crew[cm.id].energy = safeNum(sc.energy, cm.energyMax, 0, cm.energyMax);
+            fresh.crew[cm.id].tiredWarned = !!sc.tiredWarned;
+          }
         }
       }
+
+      fresh.franchisePermitOwned = !!saved.franchisePermitOwned;
+      fresh.showdownActive = !!saved.showdownActive;
+      fresh.showdownTimer = safeNum(saved.showdownTimer, 0, 0, cfg.showdownDurationSec);
+      fresh.showdownPlayerCups = Math.floor(safeNum(saved.showdownPlayerCups, 0, 0, 10000));
+      fresh.showdownChadCups = Math.floor(safeNum(saved.showdownChadCups, 0, 0, 10000));
+      fresh.eraComplete = !!saved.eraComplete;
+      fresh.endlessMode = !!saved.endlessMode;
+      fresh.rankIndex = Math.floor(safeNum(saved.rankIndex, getRankForEarned(fresh.lifetimeEarned), 0, pack.prestigeRanks.length - 1));
+      fresh.maxCombo = Math.floor(safeNum(saved.maxCombo, 0, 0, 10000));
+
+      // Re-sync nextEntityId above any restored order/box ID so no duplicate IDs can ever occur!
+      var maxSeen = Math.floor(safeNum(saved.nextEntityId, 1, 1, 1e9));
+      maxSeen = extractMaxId(fresh.pendingOrders, maxSeen);
+      maxSeen = extractMaxId(fresh.curbBoxes, maxSeen);
+      if (fresh.carryingBox) maxSeen = extractMaxId([fresh.carryingBox], maxSeen);
+      nextEntityId = maxSeen + 1;
+
       state = fresh;
       bus.emit("state:loaded", { state: state });
       return true;

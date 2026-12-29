@@ -45,6 +45,15 @@
       franchisePermitCost: 5000
     },
 
+    // Generic world geometry hooks so engine/main.js needs zero pack hardcoding
+    world: {
+      spawn: { x: 0.0, z: -1.35 },
+      bounds: { minX: -9.2, maxX: 9.2, minZ: -4.0, maxZ: 5.4 },
+      colliders: [
+        { minX: -2.1, maxX: 2.1, minZ: -0.95, maxZ: 0.95 }
+      ]
+    },
+
     // World station coordinates (used by world.js & scene3d.js)
     stations: {
       lemonTree: { id: "lemonTree", label: "Lemon Tree", x: -6.2, z: -2.4, radius: 2.3 },
@@ -122,10 +131,11 @@
       { id: "chili", name: "SoCal Chili-Lime", price: 420, tipMult: 1.9, valueAdd: 1.1, color: "#ff7847" }
     ],
 
-    // 3 Unlockable Crew Helpers (each tires -> high-five with E to refresh!)
+    // 3 Unlockable Crew Helpers (dispatched generically by behavior!)
     crew: [
       {
         id: "mia",
+        behavior: "auto_pour",
         name: "Mia",
         role: "Little Sister · Auto-Pour",
         price: 100,
@@ -139,6 +149,8 @@
       },
       {
         id: "dex",
+        behavior: "auto_bolt",
+        maxAutoBoltTier: 2,
         name: "Dex",
         role: "Neighbor Kid · Box Hauler",
         price: 600,
@@ -152,6 +164,7 @@
       },
       {
         id: "hal",
+        behavior: "auto_squeeze_swat",
         name: "Grandpa Hal",
         role: "Citrus Vet · Squeeze & Swat",
         price: 2000,

@@ -9,7 +9,7 @@ Zero build step, zero CDN, zero heavy local tooling — double-click [`index.htm
 - **`E`** — Shake the Lemon Tree (walk through bouncing lemons to scoop them up), start Rhythm Squeeze at the Press, pick up Citrus-Express delivery boxes at the curb, bolt upgrades onto the glowing slot behind your stand, rip Chad's flyers off your sign, or High-Five tired crew members!
 - **Hold Left Click (or `Space`) at Counter** — Pour lemonade; release inside the gold fill line to chain Perfect Combos (`x5` triggers **Rush Mode**!).
 - **Click Wasps** — Swat wasps buzzing the open pitcher before they sour your batch.
-- **Click or Scroll on Chalkboard & Price Sign** — Tune Tart↔Sweet, Ice Cubes, Flavor Twist, and Cup Price (`$0.50`–`$5.00`) in 3 seconds.
+- **Click or Scroll on Chalkboard & Price Sign** — Tune Tart↔Sweet, Ice Cubes, Flavor Twist, and Cup Price (`$0.50`–`$8.00`) in 3 seconds.
 - **`B`** — Open Citrus-Express Orders (4 Upgrade Trees × 4 Tiers, Twists, Crew, and the **$5,000 City Franchise Permit**).
 - **`Call It Early`** — Skip to tomorrow: all pending boxes arrive overnight, but triggers a **Heatwave Morning + Chad's 50¢ Price War** (2× crowd, 1.5× pay, 3× tips!).
 

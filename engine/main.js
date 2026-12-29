@@ -9,13 +9,26 @@
   var LE = root.LE;
   var PACKS = root.LE_PACKS || {};
 
+  function resolveActivePack() {
+    var requestedId = null;
+    try {
+      var m = (root.location.search || "").match(/[?&]pack=([a-z0-9_-]+)/i);
+      if (m) requestedId = m[1];
+    } catch (e) {}
+    if (requestedId && LE.Registry.getPack(requestedId)) {
+      return LE.Registry.getPack(requestedId);
+    }
+    var all = LE.Registry.listPacks();
+    return all.length > 0 ? all[0] : null;
+  }
+
   function boot() {
-    var pack = LE.Registry.getPack("lemonade-era1");
-    if (!pack) throw new Error("Pack lemonade-era1 failed to register");
-    var content = PACKS.lemonadeEra1Content || {};
+    var pack = resolveActivePack();
+    if (!pack) throw new Error("No game pack registered in LE.Registry");
+    var content = pack.content || PACKS.lemonadeEra1Content || {};
 
     var fixedSeed = LE.parseUrlSeed();
-    var rng = LE.createRNG(fixedSeed || (Date.now() & 0xfffffff));
+    var rng = LE.createRNG(fixedSeed !== null ? fixedSeed : (Date.now() & 0xfffffff));
     var bus = LE.createEventBus();
     var storage = LE.createStorage(pack.saveKey, fixedSeed !== null);
 
@@ -28,12 +41,14 @@
     scene3d.resize();
     root.addEventListener("resize", scene3d.resize);
 
-    var world = PACKS.createEra1World(scene3d, pack);
+    var worldBuilder = pack.createWorld || PACKS.createEra1World;
+    var world = worldBuilder(scene3d, pack);
 
-    // Player physical controller state (walkable driveway, lawn, porch, sidewalk!)
+    // Player physical controller state (bounds & spawn driven by active pack!)
+    var spawnPt = (pack.world && pack.world.spawn) || { x: 0.0, z: -1.35 };
     var player = {
-      x: 0.0,
-      z: -1.35,
+      x: spawnPt.x,
+      z: spawnPt.z,
       vx: 0,
       vz: 0,
       facing: 0
@@ -41,6 +56,10 @@
 
     var keys = Object.create(null);
     var autosaveTimer = 0;
+    root.addEventListener("blur", function () {
+      for (var k in keys) keys[k] = false;
+      if (minigames && minigames.getActive() === "pour") minigames.releasePour();
+    });
 
     function pickLine(arr, fallback) {
       if (Array.isArray(arr) && arr.length > 0) return rng.pick(arr);
@@ -101,7 +120,8 @@
           var barks = content.customerBarks && content.customerBarks[res.customer.typeId];
           if (barks) {
             var line = pickLine(barks[res.result.quality], "");
-            if (line) ui.spawnFloater(res.customer.x, 2.85, res.customer.z, '"' + line + '"', "");
+            var cname = res.customer.displayName ? res.customer.displayName + ": " : "";
+            if (line) ui.spawnFloater(res.customer.x, 2.85, res.customer.z, cname + '"' + line + '"', "");
           }
         } else {
           LE.Audio.play("error");
@@ -248,9 +268,21 @@
       ui.spawnFloater(ev.def.x, 2.4, ev.def.z, "✋ HIGH-FIVE! " + pickLine(lines, "Refreshed!"), "floater-tip");
     });
 
+    bus.on("customer:spawned", function (ev) {
+      if (ev.customer && Array.isArray(content.customerNames) && content.customerNames.length > 0) {
+        ev.customer.displayName = rng.pick(content.customerNames);
+      }
+      if (ev.customer && ev.customer.stolenFromChad && rng.chance(0.45)) {
+        var loseLine = pickLine(content.chadLines && content.chadLines.losing, "");
+        if (loseLine) ui.spawnFloater(pack.stations.chadStand.x, 2.9, pack.stations.chadStand.z, 'Chad: "' + loseLine + '"', "floater-combo");
+      }
+    });
+
     bus.on("showdown:won", function (ev) {
       LE.Audio.play("fanfare");
       scene3d.emitConfetti(0, 2.2, 0);
+      var defeatLine = pickLine(content.chadLines && content.chadLines.defeat, "");
+      if (defeatLine) ui.showToast('Chad: "' + defeatLine + '"', "floater-combo");
       ui.showVictoryModal(ev.playerCups, ev.chadCups);
       storage.save(engine.serialize());
     });
@@ -411,8 +443,11 @@
           LE.Audio.play("ice");
           var costTxt = iceRes.cost > 0 ? " (-$" + iceRes.cost.toFixed(2) + ")" : " (Freezer!)";
           ui.spawnFloater(0, 2.1, 0, "🧊 Fresh Ice Added!" + costTxt, "floater-tip");
+        } else if (iceRes && iceRes.reason === "insufficient_funds") {
+          LE.Audio.play("error");
+          ui.spawnFloater(0, 2.1, 0, "Need $" + iceRes.cost.toFixed(2) + " for fresh ice!", "floater-warn");
         } else {
-          tryStartPour();
+          ui.spawnFloater(0, 2.1, 0, "Hold [Space] or Left Click to Pour!", "");
         }
       } else if (near.type === "chalkboard") {
         ui.openStationPopover(ui.getPopoverMode() === "chalkboard" ? null : "chalkboard");
@@ -442,15 +477,20 @@
         return;
       }
 
-      if (code === "KeyB") {
-        ui.setShopOpen(!ui.isShopOpen());
-        return;
-      }
       if (code === "KeyM") {
         LE.Audio.toggleMuted();
         updateControlButtons();
         return;
       }
+      if (loop.isPaused()) return;
+
+      if (code === "KeyB") {
+        if (minigames.getActive()) return;
+        ui.setShopOpen(!ui.isShopOpen());
+        return;
+      }
+      if (ui.isShopOpen()) return;
+
       if (code === "KeyE" && !e.repeat) {
         performPrimaryE();
         return;
@@ -460,7 +500,7 @@
           minigames.triggerSqueezeBeat();
           return;
         }
-        tryStartPour();
+        if (!minigames.getActive()) tryStartPour();
         return;
       }
 
@@ -469,7 +509,7 @@
 
     root.addEventListener("keyup", function (e) {
       keys[e.code] = false;
-      if ((e.code === "Space" || e.code === "KeyE") && minigames.getActive() === "pour") {
+      if (e.code === "Space" && minigames.getActive() === "pour") {
         minigames.releasePour();
       }
     });
@@ -477,9 +517,9 @@
     canvas.addEventListener("mousedown", function (e) {
       if (e.button !== 0) return;
       LE.Audio.resume();
-      if (ui.isShopOpen()) return;
+      if (loop.isPaused() || ui.isShopOpen() || minigames.getActive()) return;
 
-      // 1. Check 3D clickables (Wasps first, then Chalkboard, Price Sign, Tree, Press, Counter!)
+      // 1. Check 3D clickables (Wasps work anywhere on screen; stations check proximity!)
       var hits = scene3d.pickObjects(e.clientX, e.clientY, world.clickables);
       for (var i = 0; i < hits.length; i++) {
         var obj = hits[i].object;
@@ -493,32 +533,57 @@
           return;
         }
         if (it === "chalkboard") {
-          ui.openStationPopover("chalkboard");
+          if (LE.Math.dist2D(player.x, player.z, pack.stations.chalkboard.x, pack.stations.chalkboard.z) <= 4.5) {
+            ui.openStationPopover("chalkboard");
+          } else {
+            ui.spawnFloater(pack.stations.chalkboard.x, 1.9, pack.stations.chalkboard.z, "Walk closer to tune Recipe!", "");
+          }
           return;
         }
         if (it === "priceSign") {
-          if (engine.getState().flyersOnSign > 0) engine.ripFlyer();
-          else ui.openStationPopover("priceSign");
+          if (LE.Math.dist2D(player.x, player.z, pack.stations.priceSign.x, pack.stations.priceSign.z) <= 4.5) {
+            if (engine.getState().flyersOnSign > 0) engine.ripFlyer();
+            else ui.openStationPopover("priceSign");
+          } else {
+            ui.spawnFloater(pack.stations.priceSign.x, 1.9, pack.stations.priceSign.z, "Walk closer to Price Sign!", "");
+          }
           return;
         }
         if (it === "lemonTree") {
-          engine.shakeLemonTree();
+          if (LE.Math.dist2D(player.x, player.z, pack.stations.lemonTree.x, pack.stations.lemonTree.z) <= 3.6) {
+            engine.shakeLemonTree();
+          } else {
+            ui.spawnFloater(pack.stations.lemonTree.x, 2.2, pack.stations.lemonTree.z, "Walk closer to shake tree!", "");
+          }
           return;
         }
         if (it === "press") {
-          if (engine.getState().lemonsCarried > 0) {
-            minigames.startSqueeze(engine.getState().upgrades.press || 0);
+          if (LE.Math.dist2D(player.x, player.z, pack.stations.press.x, pack.stations.press.z) <= 3.2) {
+            if (engine.getState().pitcherCups >= engine.getPitcherCap()) {
+              ui.spawnFloater(player.x, 2.2, player.z, "✨ Pitcher is already full!", "floater-tip");
+            } else if (engine.getState().lemonsCarried > 0) {
+              minigames.startSqueeze(engine.getState().upgrades.press || 0);
+            } else {
+              ui.spawnFloater(player.x, 2.2, player.z, "Shake Lemon Tree first!", "floater-warn");
+            }
           } else {
-            ui.spawnFloater(player.x, 2.2, player.z, "Shake Lemon Tree first!", "floater-warn");
+            ui.spawnFloater(pack.stations.press.x, 1.8, pack.stations.press.z, "Walk over to the Press!", "");
           }
           return;
         }
         if (it === "crew") {
-          engine.highFiveCrew(obj.userData.crewId);
+          var cid = obj.userData.crewId;
+          if (!engine.getState().crew[cid].hired) continue;
+          engine.highFiveCrew(cid);
           return;
         }
         if (it === "curbBox") {
-          engine.pickupCurbBox();
+          var bx = engine.getState().curbBoxes[0];
+          if (bx && LE.Math.dist2D(player.x, player.z, bx.x, bx.z) <= 3.2) {
+            engine.pickupCurbBox();
+          } else {
+            ui.spawnFloater(pack.stations.curbDrop.x, 1.6, pack.stations.curbDrop.z, "Walk to curb to pick up box!", "");
+          }
           return;
         }
         if (it === "counter") {
@@ -623,8 +688,11 @@
     }
 
     /* ---- Walkable Player Movement + Fixed-Timestep Loop ---- */
+    var worldBounds = (pack.world && pack.world.bounds) || { minX: -9.2, maxX: 9.2, minZ: -4.0, maxZ: 5.4 };
+    var worldColliders = (pack.world && pack.world.colliders) || [{ minX: -2.1, maxX: 2.1, minZ: -0.95, maxZ: 0.95 }];
+
     function stepPlayer(dt) {
-      if (minigames.getActive() === "bolt" || minigames.getActive() === "squeeze") {
+      if (minigames.getActive()) {
         player.vx = 0;
         player.vz = 0;
         return;
@@ -644,20 +712,22 @@
         iz /= mag;
         player.vx = ix * spd;
         player.vz = iz * spd;
-        player.x = LE.Math.clamp(player.x + player.vx * dt, -9.2, 9.2);
-        player.z = LE.Math.clamp(player.z + player.vz * dt, -4.0, 5.4);
-        // Smooth minimum-penetration-axis collision around stand counter (no snapping!)
-        var minX = -2.1, maxX = 2.1, minZ = -0.95, maxZ = 0.95;
-        if (player.x > minX && player.x < maxX && player.z > minZ && player.z < maxZ) {
-          var penL = player.x - minX;
-          var penR = maxX - player.x;
-          var penB = player.z - minZ;
-          var penF = maxZ - player.z;
-          var m = Math.min(penL, penR, penB, penF);
-          if (m === penL) player.x = minX;
-          else if (m === penR) player.x = maxX;
-          else if (m === penB) player.z = minZ;
-          else player.z = maxZ;
+        player.x = LE.Math.clamp(player.x + player.vx * dt, worldBounds.minX, worldBounds.maxX);
+        player.z = LE.Math.clamp(player.z + player.vz * dt, worldBounds.minZ, worldBounds.maxZ);
+        // Smooth minimum-penetration-axis collision against pack colliders
+        for (var ci = 0; ci < worldColliders.length; ci++) {
+          var box = worldColliders[ci];
+          if (player.x > box.minX && player.x < box.maxX && player.z > box.minZ && player.z < box.maxZ) {
+            var penL = player.x - box.minX;
+            var penR = box.maxX - player.x;
+            var penB = player.z - box.minZ;
+            var penF = box.maxZ - player.z;
+            var m = Math.min(penL, penR, penB, penF);
+            if (m === penL) player.x = box.minX;
+            else if (m === penR) player.x = box.maxX;
+            else if (m === penB) player.z = box.minZ;
+            else player.z = box.maxZ;
+          }
         }
         player.facing = Math.atan2(ix, iz);
       } else {
@@ -695,6 +765,7 @@
         world.sync(st, player, dt);
         scene3d.updateEffects(dt);
         scene3d.render();
+        ui.updateMinigameFrame();
 
         uiAccum += dt;
         if (uiAccum >= 0.05) {

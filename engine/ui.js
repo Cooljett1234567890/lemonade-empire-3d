@@ -50,11 +50,14 @@
 
     var shopOpen = false;
     var activeTab = "upgrades";
+    var lastShopSig = "";
     var popoverMode = null; // null | "chalkboard" | "priceSign"
     var floaters = []; // { el, wx, wy, wz, vy, life, maxLife }
     var custBubbles = Object.create(null);
     var crewBubbles = Object.create(null);
     var cache = Object.create(null);
+    var toastText = "";
+    var toastTimer = 0;
 
     function setText(key, node, txt) {
       if (!node || cache[key] === txt) return;
@@ -80,45 +83,70 @@
     }
 
     function showToast(text, cls) {
-      var st = engine.getState();
       spawnFloater(0, 3.0, 0, text, cls || "floater-info");
-      if (el.radioBanner && el.radioText && !st.activeRadioTimer) {
-        el.radioText.textContent = text;
-        el.radioBanner.classList.remove("hidden");
-      }
+      toastText = text;
+      toastTimer = 3.5;
     }
 
-    /* ---- Shop Drawer (Citrus-Express Orders, Twists, Crew, Franchise Permit) ---- */
+    /* ---- Shop Drawer (Dirty-checked — never destroys buttons 20x/sec!) ---- */
+    function isPendingInUI(st, kind, itemId) {
+      if (st.pendingOrders.some(function (o) { return o.kind === kind && o.itemId === itemId; })) return true;
+      if (st.curbBoxes.some(function (b) { return b.kind === kind && b.itemId === itemId; })) return true;
+      if (st.carryingBox && st.carryingBox.kind === kind && st.carryingBox.itemId === itemId) return true;
+      if (st.activeBoltTask && st.activeBoltTask.box && st.activeBoltTask.box.kind === kind && st.activeBoltTask.box.itemId === itemId) return true;
+      return false;
+    }
+
+    function computeShopSignature(st) {
+      var upg = pack.upgradeOrder.map(function (id) { return st.upgrades[id] || 0; }).join(",");
+      var pend = st.pendingOrders.map(function (o) { return o.id + ":" + Math.ceil(o.remainingSec); }).join(",");
+      var crewS = pack.crew.map(function (c) { return (st.crew[c.id].hired ? 1 : 0) + ":" + Math.round(st.crew[c.id].energy); }).join(",");
+      return [
+        activeTab, Math.floor(st.cash), st.day, upg, pend,
+        st.curbBoxes.length, st.carryingBox ? st.carryingBox.id : "",
+        st.activeBoltTask ? st.activeBoltTask.box.id : "",
+        Object.keys(st.unlockedTwists).length,
+        st.franchisePermitOwned ? 1 : 0, st.showdownActive ? 1 : 0, st.eraComplete ? 1 : 0,
+        crewS
+      ].join("|");
+    }
+
     function setShopOpen(open) {
       shopOpen = !!open;
       if (el.shopDrawer) {
         el.shopDrawer.classList.toggle("hidden", !shopOpen);
       }
       if (shopOpen) {
+        lastShopSig = "";
         popoverMode = null;
         if (el.stationPopover) el.stationPopover.classList.add("hidden");
-        renderShop();
+        renderShop(true);
       }
     }
 
-    function renderShop() {
+    function renderShop(force) {
       if (!shopOpen || !el.shopContent) return;
       var st = engine.getState();
+      var sig = computeShopSignature(st);
+      if (!force && sig === lastShopSig) return;
+      lastShopSig = sig;
       var html = "";
+      var permitCost = pack.config.franchisePermitCost;
+      var sdRatio = (pack.winCondition && pack.winCondition.showdownRatio) || pack.config.showdownRatioTarget || 2;
 
-      // Franchise Permit Banner (Era-1 Climax!)
+      // Franchise Permit Banner (Era Climax!)
       if (!st.franchisePermitOwned) {
-        var canBuyPermit = st.cash >= pack.config.franchisePermitCost;
+        var canBuyPermit = st.cash >= permitCost;
         html += '<div class="permit-card">'
-          + '<div class="permit-title">🏆 City Franchise Permit — Era-1 Climax</div>'
-          + '<div class="permit-desc">Unlocks the 3-min Sunset Block Party Showdown! Outsell Chad 2:1 to buy his stand.</div>'
+          + '<div class="permit-title">🏆 City Franchise Permit — Era-' + pack.era + ' Climax</div>'
+          + '<div class="permit-desc">Unlocks the 3-min Sunset Block Party Showdown! Outsell rival ' + sdRatio + ':1 to win.</div>'
           + '<button class="btn-buy ' + (canBuyPermit ? "ready" : "locked") + '" data-action="permit">'
-          + (canBuyPermit ? "Buy Permit ($5,000) & Start Showdown!" : "Need $5,000 (" + fmtMoney(st.cash) + " / $5,000)")
+          + (canBuyPermit ? "Buy Permit (" + fmtMoney(permitCost) + ") & Start Showdown!" : "Need " + fmtMoney(permitCost) + " (" + fmtMoney(st.cash) + " / " + fmtMoney(permitCost) + ")")
           + '</button></div>';
       } else if (!st.eraComplete && !st.showdownActive) {
         html += '<div class="permit-card">'
           + '<div class="permit-title">🔥 Rematch: Block Party Showdown</div>'
-          + '<button class="btn-buy ready" data-action="rematch">Start 3-Min Showdown vs Chad!</button></div>';
+          + '<button class="btn-buy ready" data-action="rematch">Start 3-Min Showdown!</button></div>';
       }
 
       // Tabs
@@ -133,14 +161,13 @@
           var treeId = pack.upgradeOrder[i];
           var tree = pack.upgrades[treeId];
           var curLvl = st.upgrades[treeId] || 0;
+          var maxLvl = tree.tiers.length - 1;
           var curDef = tree.tiers[curLvl];
           var nextDef = tree.tiers[curLvl + 1];
-          var pending = st.pendingOrders.some(function (o) { return o.kind === "upgrade" && o.itemId === treeId; })
-            || st.curbBoxes.some(function (b) { return b.kind === "upgrade" && b.itemId === treeId; })
-            || (st.carryingBox && st.carryingBox.kind === "upgrade" && st.carryingBox.itemId === treeId);
+          var pending = isPendingInUI(st, "upgrade", treeId);
 
           html += '<div class="shop-item">'
-            + '<div class="shop-item-head"><span>' + tree.icon + ' ' + tree.name + ' <small>Lv.' + curLvl + '/4</small></span>'
+            + '<div class="shop-item-head"><span>' + tree.icon + ' ' + tree.name + ' <small>Lv.' + curLvl + '/' + maxLvl + '</small></span>'
             + '<span class="tier-cur">' + curDef.name + '</span></div>';
 
           if (!nextDef) {
@@ -149,7 +176,7 @@
             var affordable = st.cash >= nextDef.price && !pending;
             html += '<div class="shop-item-desc">Next: <b>' + nextDef.name + '</b> — ' + nextDef.desc + '</div>'
               + '<button class="btn-buy ' + (affordable ? "ready" : "locked") + '" data-action="upgrade" data-id="' + treeId + '">'
-              + (pending ? "📦 Box In Transit / At Curb" : "Order Box · " + fmtMoney(nextDef.price))
+              + (pending ? "📦 Box In Transit / Installing" : "Order Box · " + fmtMoney(nextDef.price))
               + '</button>';
           }
           html += '</div>';
@@ -158,14 +185,13 @@
         for (var t = 1; t < pack.twists.length; t++) {
           var tw = pack.twists[t];
           var owned = !!st.unlockedTwists[tw.id];
-          var tPend = st.pendingOrders.some(function (o) { return o.kind === "twist" && o.itemId === tw.id; })
-            || st.curbBoxes.some(function (b) { return b.kind === "twist" && b.itemId === tw.id; });
+          var tPend = isPendingInUI(st, "twist", tw.id);
           var copy = content && content.twistCopy && content.twistCopy[tw.id];
           html += '<div class="shop-item">'
             + '<div class="shop-item-head"><span>✨ ' + tw.name + '</span><span class="tier-cur">+' + fmtMoney(tw.valueAdd) + '/cup</span></div>'
-            + '<div class="shop-item-desc">' + (copy ? copy.tagline : "Surfers love twists! +" + Math.round((tw.tipMult - 1) * 100) + "% tips.") + '</div>'
+            + '<div class="shop-item-desc">' + (copy ? copy.tagline + (copy.flavorNote ? " — " + copy.flavorNote : "") : "Surfers love twists! +" + Math.round((tw.tipMult - 1) * 100) + "% tips.") + '</div>'
             + '<button class="btn-buy ' + (owned ? "owned" : st.cash >= tw.price && !tPend ? "ready" : "locked") + '" data-action="twist" data-id="' + tw.id + '">'
-            + (owned ? "✓ Unlocked (Pick on Chalkboard)" : tPend ? "📦 Box On The Way" : "Order Twist Box · " + fmtMoney(tw.price))
+            + (owned ? "✓ Unlocked (Pick on Chalkboard)" : tPend ? "📦 Box On The Way / Installing" : "Order Twist Box · " + fmtMoney(tw.price))
             + '</button></div>';
         }
       } else if (activeTab === "crew") {
@@ -232,69 +258,101 @@
       }
     }
 
-    /* ---- Minigame Floating Overlay (Squeeze Ring, Pour Gauge, 3-Bolt Crank) ---- */
+    /* ---- Minigame Floating Overlay (Mounted ONCE, Mutated at 60fps — Zero Dropped Clicks!) ---- */
     var lastMiniMode = null;
-    function renderMinigame() {
+    var miniDom = {};
+
+    function updateMinigameFrame() {
       if (!el.miniOverlay) return;
       var mode = minigames.getActive();
       if (!mode) {
         if (lastMiniMode !== null) {
           el.miniOverlay.classList.add("hidden");
           el.miniOverlay.innerHTML = "";
+          miniDom = {};
           lastMiniMode = null;
         }
         return;
       }
-      el.miniOverlay.classList.remove("hidden");
 
-      if (mode === "squeeze") {
+      if (mode !== lastMiniMode) {
+        el.miniOverlay.classList.remove("hidden");
+        if (mode === "squeeze") {
+          el.miniOverlay.innerHTML =
+            '<div class="mini-card mini-squeeze">'
+            + '<div class="mini-title">🍋 RHYTHM SQUEEZE</div>'
+            + '<div class="squeeze-arena">'
+            + '<div class="squeeze-target" id="mg-sq-target"></div>'
+            + '<div class="squeeze-ring" id="mg-sq-ring"></div>'
+            + '<div class="squeeze-center">🍋</div>'
+            + '</div>'
+            + '<div class="mini-sub" id="mg-sq-sub">Click or press E on the glowing gold ring for 2x yield!</div>'
+            + '<button class="btn-mini-close" data-mini="cancel">Done [Esc]</button>'
+            + '</div>';
+          miniDom.target = document.getElementById("mg-sq-target");
+          miniDom.ring = document.getElementById("mg-sq-ring");
+          miniDom.sub = document.getElementById("mg-sq-sub");
+        } else if (mode === "pour") {
+          var pr0 = minigames.getPour();
+          var bandBottom = Math.round((pr0.sweetMin / 1.12) * 100);
+          var bandHeight = Math.max(10, Math.round(((pr0.sweetMax - pr0.sweetMin) / 1.12) * 100));
+          el.miniOverlay.innerHTML =
+            '<div class="mini-card mini-pour">'
+            + '<div class="mini-title">🫗 HOLD TO POUR — RELEASE IN GOLD!</div>'
+            + '<div class="pour-cup">'
+            + '<div class="pour-sweet-band" style="bottom:' + bandBottom + '%;height:' + bandHeight + '%"></div>'
+            + '<div class="pour-liquid" id="mg-pr-liq" style="height:0%"></div>'
+            + '</div>'
+            + '<div class="mini-sub">Release mouse or Space on the fill line for Combo!</div>'
+            + '</div>';
+          miniDom.liq = document.getElementById("mg-pr-liq");
+        } else if (mode === "bolt") {
+          var bt0 = minigames.getBolt();
+          el.miniOverlay.innerHTML =
+            '<div class="mini-card mini-bolt" id="bolt-crank-pad">'
+            + '<div class="mini-title">🔧 BOLT IN: ' + bt0.boxName + '</div>'
+            + '<div class="mini-warn">⚠️ STAND BRB! Customers may walk to Chad!</div>'
+            + '<div class="bolt-wheel" id="mg-bt-wheel">⚙️</div>'
+            + '<div class="bolt-dots" id="mg-bt-dots"></div>'
+            + '<div class="mini-sub">Swirl mouse in circles OR click / press E rapidly!</div>'
+            + '<button class="btn-mini-close" data-mini="cancel">Cancel [Esc]</button>'
+            + '</div>';
+          miniDom.wheel = document.getElementById("mg-bt-wheel");
+          miniDom.dots = document.getElementById("mg-bt-dots");
+          miniDom.lastBolts = -1;
+        }
+        lastMiniMode = mode;
+      }
+
+      // 60fps direct style mutations (zero innerHTML churn!)
+      if (mode === "squeeze" && miniDom.ring) {
         var sq = minigames.getSqueeze();
         var ringSize = Math.round(132 - sq.phase * 86);
         var inSweet = sq.phase >= 0.7 && sq.phase <= 0.94;
-        el.miniOverlay.innerHTML =
-          '<div class="mini-card mini-squeeze">'
-          + '<div class="mini-title">🍋 RHYTHM SQUEEZE</div>'
-          + '<div class="squeeze-arena">'
-          + '<div class="squeeze-target ' + (inSweet ? "lit" : "") + '"></div>'
-          + '<div class="squeeze-ring" style="width:' + ringSize + 'px;height:' + ringSize + 'px"></div>'
-          + '<div class="squeeze-center">🍋</div>'
-          + '</div>'
-          + '<div class="mini-sub">' + (sq.flashTimer > 0 ? sq.lastResult : "Click or press E on the glowing gold ring for 2x yield!") + '</div>'
-          + '<button class="btn-mini-close" data-mini="cancel">Done [Esc]</button>'
-          + '</div>';
-      } else if (mode === "pour") {
+        miniDom.ring.style.width = ringSize + "px";
+        miniDom.ring.style.height = ringSize + "px";
+        miniDom.target.classList.toggle("lit", inSweet);
+        var txt = sq.flashTimer > 0 ? sq.lastResult : "Click or press E on the glowing gold ring for 2x yield!";
+        if (miniDom.sub.textContent !== txt) miniDom.sub.textContent = txt;
+      } else if (mode === "pour" && miniDom.liq) {
         var pr = minigames.getPour();
-        var pct = Math.min(100, Math.round((pr.fill / 1.12) * 100));
-        var bandBottom = Math.round((pr.sweetMin / 1.12) * 100);
-        var bandHeight = Math.max(10, Math.round(((pr.sweetMax - pr.sweetMin) / 1.12) * 100));
+        var pct = Math.min(100, (pr.fill / 1.12) * 100);
         var inZone = pr.fill >= pr.sweetMin && pr.fill <= pr.sweetMax;
-        el.miniOverlay.innerHTML =
-          '<div class="mini-card mini-pour">'
-          + '<div class="mini-title">🫗 HOLD TO POUR — RELEASE IN GOLD!</div>'
-          + '<div class="pour-cup">'
-          + '<div class="pour-sweet-band" style="bottom:' + bandBottom + '%;height:' + bandHeight + '%"></div>'
-          + '<div class="pour-liquid ' + (inZone ? "perfect" : "") + '" style="height:' + pct + '%"></div>'
-          + '</div>'
-          + '<div class="mini-sub">Release mouse / Space / E on the fill line for Combo!</div>'
-          + '</div>';
-      } else if (mode === "bolt") {
+        miniDom.liq.style.height = pct.toFixed(1) + "%";
+        miniDom.liq.classList.toggle("perfect", inZone);
+      } else if (mode === "bolt" && miniDom.wheel) {
         var bt = minigames.getBolt();
         var deg = Math.round((bt.wheelAngle * 180) / Math.PI);
-        var dots = "";
-        for (var i = 0; i < bt.boltsNeeded; i++) {
-          dots += '<span class="bolt-dot ' + (i < bt.boltsDone ? "done" : "") + '">🔩</span>';
+        miniDom.wheel.style.transform = "rotate(" + deg + "deg)";
+        if (miniDom.lastBolts !== bt.boltsDone) {
+          miniDom.lastBolts = bt.boltsDone;
+          var dots = "";
+          for (var i = 0; i < bt.boltsNeeded; i++) {
+            dots += '<span class="bolt-dot ' + (i < bt.boltsDone ? "done" : "") + '">🔩</span>';
+          }
+          miniDom.dots.innerHTML = dots + ' (' + bt.boltsDone + '/' + bt.boltsNeeded + ')';
         }
-        el.miniOverlay.innerHTML =
-          '<div class="mini-card mini-bolt" id="bolt-crank-pad">'
-          + '<div class="mini-title">🔧 BOLT IN: ' + bt.boxName + '</div>'
-          + '<div class="mini-warn">⚠️ STAND BRB! Customers may walk to Chad!</div>'
-          + '<div class="bolt-wheel" style="transform:rotate(' + deg + 'deg)">⚙️</div>'
-          + '<div class="bolt-dots">' + dots + ' (' + bt.boltsDone + '/' + bt.boltsNeeded + ')</div>'
-          + '<div class="mini-sub">Swirl mouse in circles OR click / press E rapidly!</div>'
-          + '<button class="btn-mini-close" data-mini="cancel">Cancel [Esc]</button>'
-          + '</div>';
       }
-      lastMiniMode = mode;
     }
 
     /* ---- Victory / Era-1 Complete Modal ---- */
@@ -382,6 +440,11 @@
           crewBubbles[cm.id] = cb;
         }
         var cp = scene3d.projectToScreen(cm.x, 2.2, cm.z);
+        if (!cp.visible) {
+          cb.style.display = "none";
+          continue;
+        }
+        cb.style.display = "block";
         cb.style.left = cp.x.toFixed(1) + "px";
         cb.style.top = cp.y.toFixed(1) + "px";
         cb.textContent = slot.energy <= 0 ? "✋ High-Five " + cm.name + " [E]!" : "😮‍💨 " + cm.name + " tired";
@@ -404,6 +467,11 @@
           continue;
         }
         var fp = scene3d.projectToScreen(fl.wx, fl.wy, fl.wz);
+        if (!fp.visible) {
+          fl.el.style.display = "none";
+          continue;
+        }
+        fl.el.style.display = "block";
         fl.el.style.left = fp.x.toFixed(1) + "px";
         fl.el.style.top = fp.y.toFixed(1) + "px";
         fl.el.style.opacity = Math.min(1, fl.life / 0.45).toFixed(2);
@@ -427,11 +495,12 @@
       setText("scoreChad", el.scoreChad, String(st.chadCupsToday));
 
       if (el.comboPill) {
+        var rushNeed = pack.config.rushComboThreshold || 5;
         if (st.rushTimer > 0) {
-          el.comboPill.textContent = "⚡ RUSH MODE x" + st.combo + " (" + Math.ceil(st.rushTimer) + "s)";
+          el.comboPill.textContent = "⚡ RUSH MODE (" + Math.ceil(st.rushTimer) + "s)";
           el.comboPill.className = "hud-pill combo-rush";
         } else if (st.combo >= 2) {
-          el.comboPill.textContent = "🔥 Combo x" + st.combo + "/5";
+          el.comboPill.textContent = "🔥 Combo x" + st.combo + "/" + rushNeed;
           el.comboPill.className = "hud-pill combo-active";
         } else {
           el.comboPill.className = "hud-pill hidden";
@@ -450,33 +519,37 @@
         el.btnSleep.textContent = canSleep ? "🌅 Call It Early (Heatwave!)" : "🌙 Call It Early (Dusk)";
       }
 
-      // Car radio 10s advance banner
+      // Car radio 10s advance banner OR toast banner (with dedicated timer!)
+      if (toastTimer > 0) toastTimer = Math.max(0, toastTimer - dt);
       if (el.radioBanner && el.radioText) {
         if (st.activeRadioTimer > 0 && st.activeRadioText) {
           setText("radio", el.radioText, st.activeRadioText);
+          el.radioBanner.classList.remove("hidden");
+        } else if (toastTimer > 0 && toastText) {
+          setText("radio", el.radioText, toastText);
           el.radioBanner.classList.remove("hidden");
         } else {
           el.radioBanner.classList.add("hidden");
         }
       }
 
-      // Block Party Showdown live 2:1 split counter
+      // Block Party Showdown live split counter
       if (el.showdownBar) {
         el.showdownBar.classList.toggle("hidden", !st.showdownActive);
         if (st.showdownActive) {
           var mins = Math.floor(st.showdownTimer / 60);
           var secs = Math.floor(st.showdownTimer % 60);
+          var sdRatio = (pack.winCondition && pack.winCondition.showdownRatio) || pack.config.showdownRatioTarget || 2;
           setText("sdT", el.showdownTimer, mins + ":" + (secs < 10 ? "0" : "") + secs);
           setText("sdY", el.showdownYou, String(st.showdownPlayerCups));
           setText("sdC", el.showdownChad, String(st.showdownChadCups));
-          var ratio = st.showdownPlayerCups / Math.max(1, st.showdownChadCups * 2);
+          var ratio = st.showdownPlayerCups / Math.max(1, st.showdownChadCups * sdRatio);
           el.showdownFill.style.width = Math.min(100, Math.round(ratio * 100)) + "%";
         }
       }
 
-      renderMinigame();
       updateWorldOverlays(dt, contextHint);
-      if (shopOpen) renderShop();
+      if (shopOpen) renderShop(false);
     }
 
     /* ---- Wire DOM Click & Scroll Events ---- */
@@ -495,7 +568,7 @@
         if (tabBtn) {
           activeTab = tabBtn.getAttribute("data-tab");
           LE.Audio.play("click");
-          renderShop();
+          renderShop(true);
           return;
         }
         var buyBtn = e.target.closest("[data-action]");
@@ -520,7 +593,7 @@
           LE.Audio.play("error");
           if (res && res.reason) showToast(res.reason, "floater-warn");
         }
-        renderShop();
+        renderShop(true);
       });
     }
 
@@ -588,6 +661,7 @@
 
     return {
       updateHUD: updateHUD,
+      updateMinigameFrame: updateMinigameFrame,
       spawnFloater: spawnFloater,
       showToast: showToast,
       setShopOpen: setShopOpen,
