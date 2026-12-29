@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Lemonade Empire — Era 1</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="rush-vignette"></div>
+  <div id="world-overlay"></div>
+
+  <!-- COMPACT DIEGETIC TOP BAR (No menu wall — opens straight into golden-hour 3D!) -->
+  <header id="hud-top">
+    <div class="hud-group">
+      <div class="hud-pill pill-cash" id="hud-cash">$20.00</div>
+      <div class="hud-pill pill-rank" id="hud-rank">Sidewalk Rookie</div>
+      <div class="hud-pill" id="hud-pitcher">6/8 cups · 🧊🧊🧊</div>
+      <div class="hud-pill" id="hud-lemons">🍋 8/12</div>
+      <div class="hud-pill hidden" id="hud-combo">🔥 Combo x2</div>
+    </div>
+
+    <div class="hud-group">
+      <div class="hud-pill pill-scoreboard" title="Live Street Scoreboard: You vs Chad's Mega-Ade">
+        <span>You <b class="you" id="score-you">0</b></span>
+        <span>vs</span>
+        <span>Chad <b class="chad" id="score-chad">0</b></span>
+      </div>
+      <div class="hud-pill"><span id="hud-day">Day 1</span> · <span id="hud-clock">7:00 AM</span></div>
+      <button class="hud-btn accent" id="btn-shop" title="Order Citrus-Express Boxes, Twists, Crew & Franchise Permit [B]">📦 Shop [B]</button>
+      <button class="hud-btn" id="btn-sleep" title="Call It Early: Deliver overnight boxes & trigger Heatwave Morning!">🌙 Skip to Heatwave</button>
+      <button class="hud-btn" id="btn-speed" title="Toggle 1x / 2x speed">⏩ 1x</button>
+      <button class="hud-btn" id="btn-pause" title="Pause [Esc]">⏸</button>
+      <button class="hud-btn" id="btn-mute" title="Mute Audio [M]">🔊</button>
+      <button class="hud-btn" id="btn-reset" title="Reset Era-1 Save">↺</button>
+    </div>
+  </header>
+
+  <!-- 10-SECOND ADVANCE CAR RADIO TICKER -->
+  <div id="radio-banner" class="hidden">📻 <span id="radio-text"></span></div>
+
+  <!-- BLOCK PARTY SHOWDOWN LIVE SPLIT COUNTER -->
+  <div id="showdown-bar" class="hidden">
+    <div class="sd-head">
+      <span>🌅 BLOCK PARTY SHOWDOWN (2:1 Goal)</span>
+      <span id="showdown-timer">3:00</span>
+    </div>
+    <div class="sd-head">
+      <span>🍋 You: <b id="showdown-you">0</b></span>
+      <span>😈 Chad: <b id="showdown-chad">0</b></span>
+    </div>
+    <div class="sd-track"><div id="showdown-fill"></div></div>
+  </div>
+
+  <!-- BOTTOM CONTEXT PROMPT -->
+  <div id="context-pill" class="hidden"></div>
+
+  <!-- DIEGETIC CHALKBOARD / PRICE SIGN QUICK POPOVER -->
+  <div id="station-popover" class="hidden"></div>
+
+  <!-- TACTILE MINIGAME OVERLAY (Squeeze Ring, Pour Fill Line, 3-Bolt Crank) -->
+  <div id="minigame-overlay" class="hidden"></div>
+
+  <!-- CITRUS-EXPRESS ORDER DRAWER -->
+  <aside id="shop-drawer" class="hidden">
+    <div class="drawer-header">
+      <span>📦 Citrus-Express & Crew</span>
+      <button class="pop-x" id="btn-close-shop">✕</button>
+    </div>
+    <div id="shop-content"></div>
+  </aside>
+
+  <!-- ERA-1 VICTORY / ERA-2 HOOK MODAL -->
+  <div id="victory-modal" class="hidden">
+    <div class="victory-card">
+      <h2 id="victory-title">CUL-DE-SAC CONQUERED!</h2>
+      <p id="victory-sub"></p>
+      <div id="victory-stats"></div>
+      <button class="hud-btn accent" id="btn-endless">Continue Endless Cul-de-Sac 🍋</button>
+    </div>
+  </div>
+
+  <!-- Zero-build offline classic scripts (works directly via file:// AND GitHub Pages) -->
+  <script src="lib/three.min.js"></script>
+  <script src="engine/core.js"></script>
+  <script src="engine/audio.js"></script>
+  <script src="engine/economy.js"></script>
+  <script src="engine/scene3d.js"></script>
+  <script src="engine/minigames.js"></script>
+  <script src="packs/lemonade-era1/manifest.js"></script>
+  <script src="packs/lemonade-era1/content.js"></script>
+  <script src="packs/lemonade-era1/meshes.js"></script>
+  <script src="engine/ui.js"></script>
+  <script src="engine/main.js"></script>
+</body>
+</html>

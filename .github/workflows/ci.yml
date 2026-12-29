@@ -1,0 +1,89 @@
+name: Lemonade Empire 3D CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax check all engine & pack scripts
+        run: |
+          for f in engine/*.js packs/lemonade-era1/*.js; do
+            echo "Checking $f"
+            node --check "$f"
+          done
+
+      - name: Run pure engine & Era-1 simulation tests
+        run: node --test tests/engine.test.mjs
+
+      - name: Install Playwright Chromium for headless 3D smoke check
+        run: |
+          npm init -y >/dev/null 2>&1
+          npm install --no-save playwright
+          npx playwright install chromium
+
+      - name: Run headless 3D smoke test & capture Era-1 screenshot
+        run: |
+          node -e '
+          const { chromium } = require("playwright");
+          const path = require("path");
+          (async () => {
+            const browser = await chromium.launch({
+              args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+            });
+            const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+            const errors = [];
+            page.on("pageerror", e => errors.push("PAGEERROR: " + e.message));
+            page.on("console", msg => {
+              if (msg.type() === "error") errors.push("CONSOLE: " + msg.text());
+            });
+            const fileUrl = "file://" + path.resolve("index.html") + "#seed=1";
+            await page.goto(fileUrl, { waitUntil: "domcontentloaded" });
+            await page.waitForTimeout(2200);
+            const ok = await page.evaluate(() => {
+              const dbg = window.__LE_DEBUG__;
+              if (!dbg) return { ok: false, reason: "missing debug handle" };
+              const st = dbg.engine.getState();
+              return { ok: true, cash: st.cash, day: st.day, customers: st.customers.length };
+            });
+            console.log("Smoke state:", JSON.stringify(ok));
+            if (!ok.ok) throw new Error(ok.reason);
+            await page.keyboard.press("KeyB");
+            await page.waitForTimeout(300);
+            await page.screenshot({ path: "era1-shop-smoke.png" });
+            await page.keyboard.press("Escape");
+            await page.waitForTimeout(300);
+            await page.screenshot({ path: "era1-live-smoke.png" });
+            await browser.close();
+            if (errors.length > 0) {
+              console.error(errors.join("\n"));
+              process.exit(1);
+            }
+          })();
+          '
+
+      - name: Upload Era-1 playable build & smoke screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: lemonade-empire-3d-era1
+          path: |
+            index.html
+            css/
+            engine/
+            packs/
+            lib/
+            era1-live-smoke.png
+            era1-shop-smoke.png
