@@ -60,6 +60,7 @@ jobs:
               return { ok: true, cash: st.cash, day: st.day, customers: st.customers.length };
             });
             console.log("Smoke state:", JSON.stringify(ok));
+            if (errors.length > 0) console.error("Browser errors:\n" + errors.join("\n"));
             if (!ok.ok) throw new Error(ok.reason);
             await page.keyboard.press("KeyB");
             await page.waitForTimeout(300);

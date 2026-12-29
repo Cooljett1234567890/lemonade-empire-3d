@@ -685,12 +685,6 @@
     chadBoom.visible = false;
     chadGroup.add(chadBoom);
 
-    // Chad character himself
-    var chadChar = buildStylizedPerson(0xef4444, 0x0f172a);
-    chadChar.position.set(0, 0, -0.95);
-    chadGroup.add(chadChar);
-    worldGroup.add(chadGroup);
-
     /* ---- 7. Stylized Person Factory (Shared Geometries & Cached Materials — Zero GPU Leaks!) ---- */
     var sharedPersonGeos = {
       body: new THREE.CapsuleGeometry(0.28, 0.52, 6, 10),
@@ -749,6 +743,12 @@
       g.userData.parts = { body: body, head: head, eyeL: eyeL, eyeR: eyeR, cup: cup };
       return g;
     }
+
+    // Chad character himself
+    var chadChar = buildStylizedPerson(0xef4444, 0x0f172a);
+    chadChar.position.set(0, 0, -0.95);
+    chadGroup.add(chadChar);
+    worldGroup.add(chadGroup);
 
     /* ---- 8. Playable Entrepreneur Character ---- */
     var playerMesh = buildStylizedPerson(0xf59e0b, 0xffe135);
