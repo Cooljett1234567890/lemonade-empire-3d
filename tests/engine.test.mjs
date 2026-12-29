@@ -57,6 +57,12 @@ test("Core tactile loop: shake tree -> bounce -> collect -> perfect squeeze -> p
   assert.equal(st.combo, 5);
   assert.ok(st.rushTimer > 0, "x5 combo must trigger Rush Mode");
   assert.ok(st.cash > manifest.config.startingCash);
+
+  // Rush Mode must end cleanly and reset combo to 0 (no permanent Rush!)
+  st.rushTimer = 0.05;
+  engine.step(0.1);
+  assert.equal(st.rushTimer, 0);
+  assert.equal(st.combo, 0);
 });
 
 test("Food Critic rewards exact 3 balance with x5 tip and punishes mismatch", () => {
@@ -124,13 +130,19 @@ test("Delivery box -> curb pickup -> Bolt-In BRB -> upgrade installed", () => {
   assert.equal(st.upgrades.press, 1);
 });
 
-test("Call It Early delivers pending orders overnight and triggers Heatwave + Price War", () => {
+test("Call It Early gates on Dusk, delivers pending orders, melts ice, and triggers Heatwave + Price War", () => {
   const engine = createEngine(manifest, { seed: 404 });
   const st = engine.getState();
   st.cash = 200;
   engine.orderUpgrade("pour");
   assert.equal(st.pendingOrders.length, 1);
 
+  // Blocked during morning so player cannot spam-skip days
+  const early = engine.callItEarly();
+  assert.equal(early.ok, false);
+
+  // Allowed at dusk!
+  st.phase = "dusk";
   const res = engine.callItEarly();
   assert.equal(res.ok, true);
   assert.equal(st.day, 2);
@@ -138,6 +150,7 @@ test("Call It Early delivers pending orders overnight and triggers Heatwave + Pr
   assert.equal(st.curbBoxes.length, 1);
   assert.equal(st.heatwaveActive, true);
   assert.equal(st.priceWarActive, true);
+  assert.equal(st.pitcherIce, 0, "Overnight heat melts leftover ice without Tier 4 Shave-Ice");
 });
 
 test("Crew hiring, fatigue, high-five refresh, and wasp swatting", () => {
@@ -183,6 +196,7 @@ test("Save serialization round-trip preserves progression cleanly", () => {
   s1.day = 5;
   s1.upgrades.curb = 3;
   s1.unlockedTwists.mint = true;
+  s1.carryingBox = { id: "ord_99", kind: "upgrade", itemId: "press", targetTier: 2, name: "Crank Juicer" };
   const blob = e1.serialize();
 
   const e2 = createEngine(manifest, { seed: 707 });
@@ -192,4 +206,5 @@ test("Save serialization round-trip preserves progression cleanly", () => {
   assert.equal(s2.day, 5);
   assert.equal(s2.upgrades.curb, 3);
   assert.equal(s2.unlockedTwists.mint, true);
+  assert.equal(s2.carryingBox.name, "Crank Juicer");
 });

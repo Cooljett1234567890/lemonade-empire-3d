@@ -119,6 +119,7 @@
         // Rank & Stats
         rankIndex: 0,
         treeShakeCooldown: 0,
+        iceRefillCooldown: 0,
         dailyStats: { earned: 0, cups: 0, tips: 0, defects: 0 }
       };
     }
@@ -209,10 +210,6 @@
       var next = clamp(state.iceSetting + delta, 0, 3);
       if (next !== state.iceSetting) {
         state.iceSetting = next;
-        // Topping up ice setting refills pitcher ice to match when at stand
-        if (state.pitcherIce < next && state.pitcherCups > 0) {
-          state.pitcherIce = next;
-        }
         bus.emit("recipe:changed", { tartSweet: state.tartSweet, iceSetting: state.iceSetting, activeTwist: state.activeTwist });
       }
       return state.iceSetting;
@@ -239,11 +236,11 @@
       var cold = getUpgradeTierDef("cold");
       var twist = getTwistDef(state.activeTwist);
 
-      var dayBoost = Math.min(1.4, (state.day - 1) * 0.16);
+      var dayBoost = Math.min(1.6, (state.day - 1) * 0.2);
       var fairPrice = custTypeDef.baseWillingPrice
         + curb.priceTolerance
         + pour.cupValueBonus
-        + cold.iceBonus * 0.5
+        + cold.iceBonus * 0.65
         + twist.valueAdd
         + dayBoost;
 
@@ -418,8 +415,10 @@
       gained = Math.max(1, Math.round(gained));
       var before = state.pitcherCups;
       state.pitcherCups = Math.min(cap, state.pitcherCups + gained);
-      // Fresh squeeze refreshes ice up to chalkboard iceSetting!
-      state.pitcherIce = Math.max(state.pitcherIce, state.iceSetting);
+      // Fresh squeeze gives base chill scaled by Cold Chain tier (never infinite free max ice!)
+      var coldTier = state.upgrades.cold || 0;
+      var squeezeIce = Math.min(state.iceSetting, coldTier >= 3 ? 3 : coldTier >= 1 ? 2 : 1);
+      state.pitcherIce = Math.max(state.pitcherIce, squeezeIce);
       var actual = state.pitcherCups - before;
 
       bus.emit("press:squeeze", {
@@ -433,10 +432,17 @@
     }
 
     function refillIceAtStand() {
-      if (state.pitcherIce >= state.iceSetting) return false;
+      if (state.pitcherIce >= state.iceSetting - 0.05) return { ok: false, reason: "ice_full" };
+      if (state.iceRefillCooldown > 0) return { ok: false, reason: "cooldown" };
+      var coldTier = state.upgrades.cold || 0;
+      var cost = coldTier >= 3 ? 0 : (cfg.iceRefillCost || 1.5);
+      if (cost > 0 && state.cash >= cost) {
+        spendCash(cost);
+      }
       state.pitcherIce = state.iceSetting;
-      bus.emit("ice:refilled", { ice: state.pitcherIce });
-      return true;
+      state.iceRefillCooldown = cfg.iceRefillCooldownSec || 6.0;
+      bus.emit("ice:refilled", { ice: state.pitcherIce, cost: cost });
+      return { ok: true, cost: cost };
     }
 
     function getFrontCustomer() {
@@ -455,20 +461,24 @@
       if (state.pitcherCups < 1) return { ok: false, reason: "empty_pitcher" };
 
       var pourTier = getUpgradeTierDef("pour");
-      var isPerfect = !!perfectPour || pourTier.autoCombo;
+      var isPerfect = !!perfectPour || (!byCrew && pourTier.autoCombo);
 
       state.pitcherCups = Math.max(0, state.pitcherCups - 1);
 
-      // Update combo & Rush Mode
-      if (isPerfect) {
-        state.combo++;
-        if (state.combo > state.maxCombo) state.maxCombo = state.combo;
-        if (state.combo >= cfg.rushComboThreshold && state.rushTimer <= 0) {
-          state.rushTimer = cfg.rushDurationSec;
-          bus.emit("rush:start", { combo: state.combo, duration: cfg.rushDurationSec });
+      // Update combo & Rush Mode (manual player pours only; resets cleanly when Rush ends!)
+      if (!byCrew) {
+        if (isPerfect) {
+          if (state.rushTimer <= 0) {
+            state.combo++;
+            if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+            if (state.combo >= cfg.rushComboThreshold) {
+              state.rushTimer = cfg.rushDurationSec;
+              bus.emit("rush:start", { combo: state.combo, duration: cfg.rushDurationSec });
+            }
+          }
+        } else {
+          state.combo = 0;
         }
-      } else if (!byCrew) {
-        state.combo = 0;
       }
 
       var typeDef = pack.customers[cust.typeId];
@@ -734,10 +744,14 @@
       bus.emit("showdown:start", { duration: cfg.showdownDurationSec });
     }
 
-    /* ---- Risk Trigger: "Call It Early" (Sleep to Heatwave Morning) ---- */
-    function callItEarly() {
+    /* ---- Risk Trigger: "Call It Early" (Dusk Sleep -> Heatwave Morning) ---- */
+    function callItEarly(opts) {
+      var allowAnytime = opts && opts.force;
       if (state.showdownActive) {
         return { ok: false, reason: "Finish the Block Party Showdown first!" };
+      }
+      if (!allowAnytime && state.phase !== "dusk") {
+        return { ok: false, reason: "Call It Early unlocks at Dusk (wait for sunset)!" };
       }
       // Deliver all pending orders overnight!
       while (state.pendingOrders.length > 0) {
@@ -753,6 +767,12 @@
       state.chadCupsToday = 0;
       state.playerCupsToday = 0;
       state.dailyStats = { earned: 0, cups: 0, tips: 0, defects: 0 };
+
+      // Overnight downside: leftover pitcher ice melts unless Cold Chain Tier 4 (Shave-Ice)
+      var cold = getUpgradeTierDef("cold");
+      if (!cold.heatwaveProof) {
+        state.pitcherIce = 0;
+      }
 
       // Trigger Heatwave Morning + Chad Price War!
       state.heatwaveActive = true;
@@ -863,10 +883,14 @@
       if (dt <= 0) return;
 
       if (state.treeShakeCooldown > 0) state.treeShakeCooldown = Math.max(0, state.treeShakeCooldown - dt);
+      if (state.iceRefillCooldown > 0) state.iceRefillCooldown = Math.max(0, state.iceRefillCooldown - dt);
       if (state.activeRadioTimer > 0) state.activeRadioTimer = Math.max(0, state.activeRadioTimer - dt);
       if (state.rushTimer > 0) {
         state.rushTimer = Math.max(0, state.rushTimer - dt);
-        if (state.rushTimer === 0) bus.emit("rush:end", {});
+        if (state.rushTimer === 0) {
+          state.combo = 0;
+          bus.emit("rush:end", {});
+        }
       }
       if (state.criticPenaltyTimer > 0) state.criticPenaltyTimer = Math.max(0, state.criticPenaltyTimer - dt);
       if (state.criticBuffTimer > 0) state.criticBuffTimer = Math.max(0, state.criticBuffTimer - dt);
@@ -1089,7 +1113,7 @@
       }
       for (var w = state.wasps.length - 1; w >= 0; w--) {
         var wp = state.wasps[w];
-        wp.orbitPhase += dt * 7.5;
+        wp.orbitPhase += dt * 4.2;
         wp.landTimer -= dt;
         if (wp.landTimer <= 0) {
           state.wasps.splice(w, 1);
@@ -1169,6 +1193,11 @@
 
     /* ---- Serialization (Save / Load) ---- */
     function serialize() {
+      // Never lose a paid box if player saves mid-carry or mid-bolt!
+      var savedCurbBoxes = state.curbBoxes.slice();
+      if (state.activeBoltTask && state.activeBoltTask.box) {
+        savedCurbBoxes.unshift(state.activeBoltTask.box);
+      }
       return {
         packId: state.packId,
         version: state.version,
@@ -1190,7 +1219,8 @@
         unlockedTwists: state.unlockedTwists,
         upgrades: state.upgrades,
         pendingOrders: state.pendingOrders,
-        curbBoxes: state.curbBoxes,
+        curbBoxes: savedCurbBoxes,
+        carryingBox: state.carryingBox ? Object.assign({}, state.carryingBox) : null,
         crew: state.crew,
         franchisePermitOwned: state.franchisePermitOwned,
         eraComplete: state.eraComplete,
@@ -1216,6 +1246,7 @@
       if (saved.upgrades) fresh.upgrades = Object.assign(fresh.upgrades, saved.upgrades);
       if (Array.isArray(saved.pendingOrders)) fresh.pendingOrders = saved.pendingOrders.slice();
       if (Array.isArray(saved.curbBoxes)) fresh.curbBoxes = saved.curbBoxes.slice();
+      if (saved.carryingBox && saved.carryingBox.id) fresh.carryingBox = Object.assign({}, saved.carryingBox);
       if (saved.crew) {
         for (var cid in fresh.crew) {
           if (saved.crew[cid]) fresh.crew[cid] = Object.assign(fresh.crew[cid], saved.crew[cid]);

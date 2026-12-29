@@ -25,7 +25,7 @@
       morningEndFrac: 0.25,
       rushEndFrac: 0.75,
       priceMin: 0.5,
-      priceMax: 5.0,
+      priceMax: 8.0,
       priceStep: 0.25,
       defaultPrice: 1.5,
       defaultTartSweet: 3, // 1 (very tart) .. 5 (very sweet), 3 = balanced
@@ -34,10 +34,12 @@
       maxQueueLength: 8,
       playerSpeed: 6.4,
       carrySpeedMult: 0.7, // Carrying box slows player by 30%
-      boxDeliverySec: 14, // Fast tactile delivery during day; overnight instant on Call It Early
-      boltInBaseSec: 5.5, // Stand BRB time during manual bolt-in
+      boxDeliverySec: 12, // Fast tactile delivery during day; overnight instant on Call It Early
+      boltInBaseSec: 5.0, // Stand BRB time during manual bolt-in
       rushComboThreshold: 5, // x5 perfect pours -> Rush Mode
-      rushDurationSec: 18,
+      rushDurationSec: 16,
+      iceRefillCost: 1.5,
+      iceRefillCooldownSec: 6.0,
       showdownDurationSec: 180, // 3-minute sunset Block Party Showdown
       showdownRatioTarget: 2.0, // Outsell Chad 2:1
       franchisePermitCost: 5000
@@ -51,8 +53,8 @@
       chalkboard: { id: "chalkboard", label: "Recipe Board", x: 2.1, z: -0.5, radius: 1.6 },
       priceSign: { id: "priceSign", label: "Price Sign", x: 3.8, z: 2.3, radius: 1.6 },
       upgradeSlot: { id: "upgradeSlot", label: "Upgrade Slot", x: -0.2, z: -1.7, radius: 1.8 },
-      curbDrop: { id: "curbDrop", label: "Curb Delivery", x: -5.8, z: 4.5, radius: 2.2 },
-      chadStand: { id: "chadStand", label: "Chad's Mega-Ade", x: 0.5, z: 11.2, radius: 2.6 }
+      curbDrop: { id: "curbDrop", label: "Curb Delivery", x: -5.8, z: 4.3, radius: 2.2 },
+      chadStand: { id: "chadStand", label: "Chad's Mega-Ade", x: 0.5, z: 9.8, radius: 2.6 }
     },
 
     // 4 Upgrade Trees x 4 Tiers (~$15.4k total)

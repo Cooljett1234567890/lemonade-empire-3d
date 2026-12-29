@@ -228,7 +228,7 @@
           '<div class="pop-head"><span>🪧 Sidewalk Price Sign</span><button class="pop-x" data-pop="close">✕</button></div>'
           + '<div class="pop-row" data-wheel="price"><span>Cup Price</span><div class="pop-ctrl"><button data-pop="price-">-$0.25</button><b class="big-price">$' + st.price.toFixed(2) + '</b><button data-pop="price+">+$0.25</button></div></div>'
           + (st.flyersOnSign > 0 ? '<button class="btn-buy ready" data-pop="rip">Rip Chad\'s Flyer Off! (-25% traffic)</button>' : '')
-          + '<div class="pop-hint">Scroll anywhere on sign or click to tune ($0.50–$5.00)</div>';
+          + '<div class="pop-hint">Scroll anywhere on sign or click to tune ($0.50–$8.00)</div>';
       }
     }
 
@@ -265,15 +265,17 @@
       } else if (mode === "pour") {
         var pr = minigames.getPour();
         var pct = Math.min(100, Math.round((pr.fill / 1.12) * 100));
+        var bandBottom = Math.round((pr.sweetMin / 1.12) * 100);
+        var bandHeight = Math.max(10, Math.round(((pr.sweetMax - pr.sweetMin) / 1.12) * 100));
         var inZone = pr.fill >= pr.sweetMin && pr.fill <= pr.sweetMax;
         el.miniOverlay.innerHTML =
           '<div class="mini-card mini-pour">'
           + '<div class="mini-title">🫗 HOLD TO POUR — RELEASE IN GOLD!</div>'
           + '<div class="pour-cup">'
-          + '<div class="pour-sweet-band"></div>'
+          + '<div class="pour-sweet-band" style="bottom:' + bandBottom + '%;height:' + bandHeight + '%"></div>'
           + '<div class="pour-liquid ' + (inZone ? "perfect" : "") + '" style="height:' + pct + '%"></div>'
           + '</div>'
-          + '<div class="mini-sub">Release mouse / Space on the fill line for Combo!</div>'
+          + '<div class="mini-sub">Release mouse / Space / E on the fill line for Combo!</div>'
           + '</div>';
       } else if (mode === "bolt") {
         var bt = minigames.getBolt();
@@ -443,7 +445,9 @@
       if (el.btnSleep) {
         var canSleep = st.phase === "dusk" && !st.showdownActive;
         el.btnSleep.classList.toggle("pulse", canSleep);
-        el.btnSleep.textContent = canSleep ? "🌅 Call It Early (Heatwave!)" : "🌙 Skip to Heatwave";
+        el.btnSleep.disabled = !canSleep;
+        el.btnSleep.style.opacity = canSleep ? "1" : "0.52";
+        el.btnSleep.textContent = canSleep ? "🌅 Call It Early (Heatwave!)" : "🌙 Call It Early (Dusk)";
       }
 
       // Car radio 10s advance banner

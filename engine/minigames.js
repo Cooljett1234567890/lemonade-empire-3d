@@ -62,7 +62,7 @@
       squeeze.flashTimer = 0.55;
       squeeze.phase = 0.05;
       var res = onSqueeze(inSweet);
-      if (res && !res.ok) {
+      if (res && (!res.ok || res.pitcherFull)) {
         active = null;
       }
       return { perfect: inSweet, res: res };
@@ -74,6 +74,10 @@
       pour.fill = 0;
       pour.holding = true;
       pour.speed = 1.0 / Math.max(0.35, pourTimeSec || 0.95);
+      // Keep a consistent ~0.25s perfect-release window even as upgrades pour faster!
+      var halfSpan = Math.min(0.22, Math.max(0.11, 0.125 * pour.speed));
+      pour.sweetMin = Math.max(0.52, 0.84 - halfSpan);
+      pour.sweetMax = Math.min(1.02, 0.84 + halfSpan);
       return true;
     }
 

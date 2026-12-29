@@ -93,8 +93,8 @@
     swNear.receiveShadow = true;
     worldGroup.add(swNear);
 
-    var swFar = new THREE.Mesh(new THREE.BoxGeometry(56, 0.08, 2.2), swMat);
-    swFar.position.set(0, 0.04, 10.6);
+    var swFar = new THREE.Mesh(new THREE.BoxGeometry(56, 0.08, 2.0), swMat);
+    swFar.position.set(0, 0.04, 9.4);
     swFar.receiveShadow = true;
     worldGroup.add(swFar);
 
@@ -113,11 +113,11 @@
     }, 6, 1).texture;
 
     var road = new THREE.Mesh(
-      new THREE.PlaneGeometry(60, 4.4),
+      new THREE.PlaneGeometry(60, 3.6),
       new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.94 })
     );
     road.rotation.x = -Math.PI / 2;
-    road.position.set(0, 0.012, 7.8);
+    road.position.set(0, 0.012, 7.2);
     road.receiveShadow = true;
     worldGroup.add(road);
 
@@ -128,9 +128,9 @@
       opacity: 0.0,
       depthWrite: false
     });
-    var shimmerPlane = new THREE.Mesh(new THREE.PlaneGeometry(38, 3.8), shimmerMat);
+    var shimmerPlane = new THREE.Mesh(new THREE.PlaneGeometry(38, 3.2), shimmerMat);
     shimmerPlane.rotation.x = -Math.PI / 2;
-    shimmerPlane.position.set(0, 0.08, 7.8);
+    shimmerPlane.position.set(0, 0.08, 7.2);
     worldGroup.add(shimmerPlane);
 
     /* ---- 2. SoCal Stucco House & Picket Fence Backdrop ---- */
@@ -833,7 +833,7 @@
       wingR.rotation.x = -0.7;
       // Generous invisible hitbox so swatting feels snappy & joyful!
       var hit = new THREE.Mesh(
-        new THREE.SphereGeometry(0.62, 8, 6),
+        new THREE.SphereGeometry(1.05, 8, 6),
         new THREE.MeshBasicMaterial({ visible: false })
       );
       g.add(b1, b2, wingL, wingR, hit);

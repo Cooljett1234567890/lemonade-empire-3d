@@ -28,14 +28,14 @@
     scene.background = new THREE.Color(0x8fd3f4);
     scene.fog = new THREE.FogExp2(0xffe7c2, 0.0115);
 
-    var camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.2, 160);
+    var camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.2, 160);
     // Start high among palm tops for the 3-second opening crane shot!
-    var baseFov = 44;
-    var targetFov = 44;
+    var baseFov = 48;
+    var targetFov = 48;
     var craneTimer = 0;
     var craneDuration = options.skipCrane ? 0 : 2.8;
-    var camPos = new THREE.Vector3(14, 19, 23);
-    var camLook = new THREE.Vector3(0, 1.4, 2.0);
+    var camPos = new THREE.Vector3(14, 21, 27);
+    var camLook = new THREE.Vector3(0, 1.2, 3.4);
     camera.position.copy(camPos);
     camera.lookAt(camLook);
 
@@ -221,11 +221,12 @@
       var leadX = (velX || 0) * 0.32;
       var leadZ = (velZ || 0) * 0.28;
 
-      var followX = playerX * 0.58 + leadX;
-      var followZ = playerZ * 0.52 + leadZ;
+      var followX = playerX * 0.48 + leadX;
+      var followZ = playerZ * 0.35 + leadZ;
 
-      desiredPos.set(followX + 0.4, 11.4 + pullBack * 0.75, followZ + 13.8 + pullBack);
-      desiredLook.set(followX * 0.85, 1.05, followZ + 1.8);
+      // Framed so Stand, Queue, Curb Boxes AND Chad's Mega-Ade across the street stay in view!
+      desiredPos.set(followX + 0.8, 14.4 + pullBack * 0.65, followZ + 18.6 + pullBack);
+      desiredLook.set(followX * 0.65, 0.9, followZ + 3.6);
 
       if (craneTimer < craneDuration) {
         craneTimer += dt;
@@ -262,7 +263,8 @@
 
       var sx = 0;
       var sy = 0;
-      var activeShake = shakeMag + (isRushMode ? 0.045 : 0);
+      // Crisp event-driven camera shake only (no constant jitter during Rush Mode!)
+      var activeShake = shakeMag;
       if (activeShake > 0.002) {
         sx = (Math.random() - 0.5) * activeShake;
         sy = (Math.random() - 0.5) * activeShake;

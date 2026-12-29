@@ -55,17 +55,27 @@
           LE.Audio.play("squeeze");
           var pPos = pack.stations.press;
           scene3d.emitBurst(pPos.x, 1.5, pPos.z, 0xffe135, perfect ? 18 : 9, 4.4, 4.8);
+          var isNowFull = engine.getState().pitcherCups >= engine.getPitcherCap();
           ui.spawnFloater(
             pPos.x,
             2.1,
             pPos.z,
-            (perfect ? "PERFECT 2x! +" : "+") + res.gained + " cups",
-            perfect ? "floater-combo" : ""
+            isNowFull ? "✨ Pitcher Full! +" + res.gained : ((perfect ? "PERFECT 2x! +" : "+") + res.gained + " cups"),
+            perfect || isNowFull ? "floater-combo" : ""
           );
+          if (isNowFull) {
+            LE.Audio.play("tip");
+            res.pitcherFull = true;
+          }
           if (perfect) scene3d.addShake(0.14);
         } else {
-          LE.Audio.play("error");
-          ui.spawnFloater(player.x, 2.2, player.z, res.reason === "no_lemons" ? "Need Lemons! Shake Tree" : "Pitcher Full!", "floater-warn");
+          if (res.reason === "pitcher_full") {
+            LE.Audio.play("tip");
+            ui.spawnFloater(player.x, 2.2, player.z, "✨ Pitcher Full!", "floater-tip");
+          } else {
+            LE.Audio.play("error");
+            ui.spawnFloater(player.x, 2.2, player.z, "Need Lemons! Shake Tree", "floater-warn");
+          }
         }
         return res;
       },
@@ -264,11 +274,11 @@
         }
       }
 
-      // Tired crew high-five has priority when close
+      // Tired crew high-five only when genuinely tired (<= 25% energy) so Mia never hijacks E!
       for (var c = 0; c < pack.crew.length; c++) {
         var cm = pack.crew[c];
-        if (st.crew[cm.id].hired && st.crew[cm.id].energy < cm.energyMax * 0.75) {
-          consider("crew", cm.x, cm.z, 2.0, { crewId: cm.id, name: cm.name });
+        if (st.crew[cm.id].hired && st.crew[cm.id].energy <= cm.energyMax * 0.25) {
+          consider("crew", cm.x, cm.z, 1.9, { crewId: cm.id, name: cm.name });
         }
       }
 
@@ -289,8 +299,37 @@
       return best;
     }
 
+    function canStartPourNow() {
+      var st = engine.getState();
+      if (st.carryingBox || st.standClosedReason) return false;
+      var d = LE.Math.dist2D(player.x, player.z, pack.stations.counter.x, pack.stations.counter.z);
+      if (d > 2.65) return false;
+      return !!engine.getFrontCustomer() && st.pitcherCups >= 1;
+    }
+
+    function tryStartPour() {
+      var st = engine.getState();
+      if (st.carryingBox || st.standClosedReason) return false;
+      var d = LE.Math.dist2D(player.x, player.z, pack.stations.counter.x, pack.stations.counter.z);
+      if (d > 2.65) return false;
+      if (st.pitcherCups < 1) {
+        LE.Audio.play("error");
+        ui.spawnFloater(player.x, 2.2, player.z, "Pitcher Empty! Squeeze at Press", "floater-warn");
+        return false;
+      }
+      if (!engine.getFrontCustomer()) {
+        ui.spawnFloater(player.x, 2.2, player.z, "Waiting for next customer...", "");
+        return false;
+      }
+      minigames.startPour(engine.getUpgradeTierDef("pour").pourTime);
+      return true;
+    }
+
     function getContextHint(near) {
       var st = engine.getState();
+      if (st.wasps.length > 0 && LE.Math.dist2D(player.x, player.z, 0, 0) <= 3.4) {
+        return "🐝 WASP BY PITCHER! Press [E] or Click Wasp to Swat!";
+      }
       if (st.carryingBox) {
         return near && near.type === "upgradeSlot"
           ? "[E] Drop & Bolt In: " + st.carryingBox.name + " (Stand goes BRB!)"
@@ -335,8 +374,17 @@
         return;
       }
 
+      // Quick swat nearby wasp with E!
+      if (st.wasps.length > 0 && LE.Math.dist2D(player.x, player.z, 0, 0) <= 3.5) {
+        engine.swatWasp(st.wasps[0].id);
+        return;
+      }
+
       var near = getNearestInteractable();
-      if (!near) return;
+      if (!near) {
+        if (canStartPourNow()) tryStartPour();
+        return;
+      }
 
       if (near.type === "crew") {
         engine.highFiveCrew(near.crewId);
@@ -348,19 +396,23 @@
       } else if (near.type === "lemonTree") {
         engine.shakeLemonTree();
       } else if (near.type === "press") {
-        if (st.lemonsCarried < 1) {
+        if (st.pitcherCups >= engine.getPitcherCap()) {
+          LE.Audio.play("tip");
+          ui.spawnFloater(player.x, 2.2, player.z, "✨ Pitcher is already full!", "floater-tip");
+        } else if (st.lemonsCarried < 1) {
           LE.Audio.play("error");
           ui.spawnFloater(player.x, 2.2, player.z, "No lemons! Shake the tree left of stand", "floater-warn");
         } else {
           minigames.startSqueeze(st.upgrades.press || 0);
         }
       } else if (near.type === "counter") {
-        if (engine.refillIceAtStand()) {
+        var iceRes = engine.refillIceAtStand();
+        if (iceRes && iceRes.ok) {
           LE.Audio.play("ice");
-          ui.spawnFloater(0, 2.1, 0, "🧊 Fresh Ice Added!", "floater-tip");
-        } else if (engine.getFrontCustomer() && st.pitcherCups >= 1) {
-          var pourT = engine.getUpgradeTierDef("pour").pourTime;
-          minigames.startPour(pourT);
+          var costTxt = iceRes.cost > 0 ? " (-$" + iceRes.cost.toFixed(2) + ")" : " (Freezer!)";
+          ui.spawnFloater(0, 2.1, 0, "🧊 Fresh Ice Added!" + costTxt, "floater-tip");
+        } else {
+          tryStartPour();
         }
       } else if (near.type === "chalkboard") {
         ui.openStationPopover(ui.getPopoverMode() === "chalkboard" ? null : "chalkboard");
@@ -408,11 +460,7 @@
           minigames.triggerSqueezeBeat();
           return;
         }
-        var near = getNearestInteractable();
-        if (near && near.type === "counter" && !engine.getState().carryingBox) {
-          var pourT = engine.getUpgradeTierDef("pour").pourTime;
-          minigames.startPour(pourT);
-        }
+        tryStartPour();
         return;
       }
 
@@ -421,7 +469,7 @@
 
     root.addEventListener("keyup", function (e) {
       keys[e.code] = false;
-      if (e.code === "Space" && minigames.getActive() === "pour") {
+      if ((e.code === "Space" || e.code === "KeyE") && minigames.getActive() === "pour") {
         minigames.releasePour();
       }
     });
@@ -474,17 +522,14 @@
           return;
         }
         if (it === "counter") {
-          if (!engine.getState().carryingBox) {
-            minigames.startPour(engine.getUpgradeTierDef("pour").pourTime);
-            return;
-          }
+          tryStartPour();
+          return;
         }
       }
 
-      // 2. Otherwise if standing near counter, Left-Hold pours!
-      var near = getNearestInteractable();
-      if (near && near.type === "counter" && !engine.getState().carryingBox) {
-        minigames.startPour(engine.getUpgradeTierDef("pour").pourTime);
+      // 2. Otherwise if standing in range of counter, Left-Hold pours!
+      if (canStartPourNow()) {
+        tryStartPour();
       }
     });
 
@@ -601,10 +646,18 @@
         player.vz = iz * spd;
         player.x = LE.Math.clamp(player.x + player.vx * dt, -9.2, 9.2);
         player.z = LE.Math.clamp(player.z + player.vz * dt, -4.0, 5.4);
-        // Soft collision around stand counter so player walks neatly around it
-        if (player.x > -2.1 && player.x < 2.1 && player.z > -0.95 && player.z < 0.95) {
-          if (player.z < 0) player.z = -0.95;
-          else player.z = 0.95;
+        // Smooth minimum-penetration-axis collision around stand counter (no snapping!)
+        var minX = -2.1, maxX = 2.1, minZ = -0.95, maxZ = 0.95;
+        if (player.x > minX && player.x < maxX && player.z > minZ && player.z < maxZ) {
+          var penL = player.x - minX;
+          var penR = maxX - player.x;
+          var penB = player.z - minZ;
+          var penF = maxZ - player.z;
+          var m = Math.min(penL, penR, penB, penF);
+          if (m === penL) player.x = minX;
+          else if (m === penR) player.x = maxX;
+          else if (m === penB) player.z = minZ;
+          else player.z = maxZ;
         }
         player.facing = Math.atan2(ix, iz);
       } else {
